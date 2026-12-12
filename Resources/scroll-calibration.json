@@ -1,0 +1,18 @@
+{
+  "ipad": {
+    "x": {
+      "pixelsPerTick": 13.12,
+      "minimumTicks": 17
+    },
+    "y": {
+      "pixelsPerTick": 11.96,
+      "minimumTicks": 22
+    }
+  },
+  "iphone": {
+    "y": {
+      "pixelsPerTick": 19.33,
+      "minimumTicks": 22
+    }
+  }
+}
