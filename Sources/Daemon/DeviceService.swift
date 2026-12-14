@@ -243,6 +243,19 @@ final class DeviceService {
             return (name,address)
         }
     }
+    /// When the screen cannot name the wired device, the system pairing can: exactly one paired
+    /// phone (by its Bluetooth class) is the iPhone on the cable. iPads report no class, so they still need the name.
+    private func onlyPairedName(family: String) -> String? {
+        guard family == "iphone", CBManager.authorization == .allowedAlways else { return nil }
+        let paired = IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] ?? []
+        var phones: [String:String] = [:]
+        for device in paired where device.isPaired() && device.deviceClassMajor == UInt32(kBluetoothDeviceClassMajorPhone) {
+            guard let name = device.name, !name.isEmpty, let address = device.addressString,
+                  let canonical = try? DeviceRegistry.bluetoothAddress(address) else { continue }
+            phones[canonical] = name
+        }
+        return phones.count == 1 ? phones.values.first : nil
+    }
     private let inventoryLock = NSLock()
     private var inventoryCache: (readAt: Double, addresses: Set<String>)?
     private func pairedAddressesForDisplay() -> (addresses: Set<String>?, status: String) {
@@ -556,7 +569,7 @@ final class DeviceService {
                 return (name.hasPrefix("ipad") || name.hasPrefix("iphone")) && normalizedID(device.serial).count >= 12
             }.map {
                 ["family":$0.name.lowercased().hasPrefix("ipad") ? "ipad":"iphone", "name":$0.name,
-                 "usbID":wiredUSBIdentity($0.serial), "suggestedName":wiredBluetoothName($0) ?? ""]
+                 "usbID":wiredUSBIdentity($0.serial), "suggestedName":wiredBluetoothName($0) ?? onlyPairedName(family:$0.name.lowercased().hasPrefix("ipad") ? "ipad":"iphone") ?? ""]
             }
             return ["devices":rows]
         }
