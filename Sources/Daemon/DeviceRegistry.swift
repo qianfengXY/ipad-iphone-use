@@ -53,7 +53,13 @@ struct DeviceRegistry {
     }
 
     static func verifiedPeer(named name: String, paired: [(name: String, address: String)], address: String?) throws -> (name: String, address: String) {
-        let matches = paired.filter { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+        // IOBluetooth may list one bonded radio more than once (cached and live objects): one address is one device.
+        var seen = Set<String>()
+        var matches: [(name: String, address: String)] = []
+        for peer in paired where peer.name.caseInsensitiveCompare(name) == .orderedSame {
+            let canonical = try bluetoothAddress(peer.address)
+            if seen.insert(canonical).inserted { matches.append((peer.name, canonical)) }
+        }
         guard matches.count == 1, let hit = matches.first else {
             throw ServiceError("paired_device_ambiguous","没有唯一同名系统配对；请核对配对，或将同名设备改为不同名称。")
         }
