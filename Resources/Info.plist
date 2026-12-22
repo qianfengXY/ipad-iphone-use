@@ -7,7 +7,7 @@
 	<key>CFBundleDisplayName</key>
 	<string>iPad &amp; iPhone Use</string>
 	<key>CFBundleExecutable</key>
-	<string>DeviceUse</string>
+	<string>DeviceUseApp</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon.icns</string>
 	<key>CFBundleIdentifier</key>
@@ -21,13 +21,15 @@
 	<key>CFBundleShortVersionString</key>
 	<string>0.1.0</string>
 	<key>CFBundleVersion</key>
-	<string>4</string>
+	<string>5</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>26.0</string>
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>使用已配对的蓝牙键盘和指针通道控制你选中的 iPad 或 iPhone。</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>在你打开「录制设备声音」后，把所连 iPad 或 iPhone 播放的声音录进录屏。不使用 Mac 的麦克风。</string>
 	<key>NSCameraUsageDescription</key>
 	<string>读取通过数据线连接、已信任的 iPad 或 iPhone 屏幕，用于截图、文字识别和预览。</string>
 	<key>NSHighResolutionCapable</key>

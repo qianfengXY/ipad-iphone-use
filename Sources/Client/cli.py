@@ -13,11 +13,11 @@ sys.dont_write_bytecode = True
 CLIENT = Path(__file__).resolve().parent
 sys.path.insert(0, str(CLIENT))
 from app_runtime import BundledApp, DaemonError, connect_local
-from mcp_server import TOOL_SCHEMAS, cli_identity, dispatch, serve
+from mcp_server import MAC_ACTIONS, MAC_FIELDS, MAC_READS, TOOL_SCHEMAS, cli_identity, dispatch, serve
 
 BUNDLE = BundledApp.from_client_directory(CLIENT)
 if BUNDLE is None:
-    sys.exit("请使用 Mac 应用内的 ipaduse 命令。")
+    sys.exit("请使用 Mac 应用内的 deviceuse 命令。")
 SOCKET = BUNDLE.run / "ipadused.sock"
 MCP_LAUNCH_LOG = BUNDLE.logs / "mcp-launch.log"
 
@@ -48,7 +48,7 @@ def exchange(op, args):
                 connect_local(sock, SOCKET)
             except (FileNotFoundError, ConnectionRefusedError) as error:
                 # Only an unsuccessful connect proves the request was never delivered.
-                raise DaemonError("daemon_offline", "守护进程未运行，请执行 ipaduse start。") from error
+                raise DaemonError("daemon_offline", "守护进程未运行，请执行 deviceuse start。") from error
             sock.sendall(raw)
             duration = 0
             tool, fields = (args.get("tool"), args.get("arguments", {})) if op == "device_tool" else (op, args)
@@ -68,6 +68,8 @@ def exchange(op, args):
                     if name == "type" and isinstance(arguments.get("text"), str):
                         duration += 100 * len(arguments["text"])
             base_timeout = 300 if tool in ("calibrate","scroll","batch","text_geometry") else (150 if op in ("device_tool","select_host","begin_device_operation") else 60)
+            if op == "recording_start":
+                base_timeout = 120
             sock.settimeout(base_timeout + duration / 1000)
             with sock.makefile("rb") as stream:
                 line = stream.readline(64 * 1024 * 1024)
@@ -100,7 +102,7 @@ def save_image(result, file):
 
 def register_paired(family=None, name=None, usb_id=None, display_name=None):
     if not sys.stdin.isatty():
-        raise ValueError("请在交互式终端运行 ipaduse pair，确认登记目标。")
+        raise ValueError("请在交互式终端运行 deviceuse pair，确认登记目标。")
     print("1. 用数据线连接并解锁目标设备，在设备提示时点“信任”。")
     print("2. 在设备“设置 → 蓝牙”点这台 Mac，核对两端系统配对提示。已配对可直接继续。")
     if input("完成后按回车查看有线设备，输入 q 取消：").strip():
@@ -142,18 +144,26 @@ def wait_for_app_input():
 
 
 def main():
-    parser = argparse.ArgumentParser(description="通过本地守护进程操作已连接的 iPad 或 iPhone。")
+    parser = argparse.ArgumentParser(prog="deviceuse", description="通过本地服务操作 iPad、iPhone 或 Mac（--device mac）。")
     parser.add_argument("--device", metavar="ID或名称", default=argparse.SUPPRESS)
     sub = parser.add_subparsers(dest="op", required=True)
     setup = sub.add_parser("setup", help="接入 AI 客户端，已有配置会先备份。")
-    setup.add_argument("client", choices=("codex", "claude", "json", "dsh"))
-    setup.add_argument("--print", action="store_true", help="只输出配置，不改动文件。")
+    setup.add_argument("client", choices=("codex", "claude", "json", "antigravity", "dsh"))
+    mode = setup.add_mutually_exclusive_group()
+    mode.add_argument("--print", action="store_true", help="只输出配置，不改动文件。")
+    mode.add_argument("--check", action="store_true", help="只检查接入状态，不改动文件。")
+    mode.add_argument("--add-deviceuse", action="store_true", help="明确新增 deviceuse，保留旧条目 ipaduse。两者可能重复加载工具。")
     start = sub.add_parser("start")
     start.add_argument("--wait-input", action="store_true", help="等待输入服务启动后再返回。")
-    for op in ("status", "mcp"):
-        sub.add_parser(op)
+    sub.add_parser("status")
+    mcp = sub.add_parser("mcp")
+    mcp.add_argument("--client", choices=("codex", "claude", "claude-code", "claude-desktop", "antigravity", "dsh"),
+                     help="为只上报通用名称的 MCP 连接标注来源。仅用于显示。")
     sub.add_parser("preview", help="打开跟随当前目标的 Mac 只读预览窗口。")
     sub.add_parser("list_devices", aliases=["list-devices"], help="查看已登记设备、默认设备、连接及占用情况。")
+    for name in MAC_READS:
+        description = TOOL_SCHEMAS[name]["description"]
+        sub.add_parser(name, help=description, description=description)
     wizard = sub.add_parser("pair", help="登记已配对且已通过 USB 信任的设备，随后自动标定。")
     wizard.add_argument("--family", choices=("ipad","iphone"))
     wizard.add_argument("--name", help="系统设备名称")
@@ -168,10 +178,12 @@ def main():
     shot = sub.add_parser("screenshot")
     shot.add_argument("out")
     shot.add_argument("--format", choices=("png", "jpeg"))
-    shot.add_argument("--scale", type=float, default=0.5)
+    shot.add_argument("--scale", type=float, default=argparse.SUPPRESS, help="缩放比例，iPad 和 iPhone 默认使用原分辨率。")
     shot.add_argument("--ocr", action="store_true")
     shot.add_argument("--region", nargs=4, type=int, metavar=("X0", "Y0", "X1", "Y1"))
-    sub.add_parser("ocr").add_argument("--region", nargs=4, type=int)
+    ocr = sub.add_parser("ocr")
+    ocr.add_argument("--region", nargs=4, type=int)
+    ocr.add_argument("--fast", action="store_true", default=argparse.SUPPRESS, help="Mac 快速文字识别")
     def action_parser(name):
         act = sub.add_parser(name, description=TOOL_SCHEMAS[name]["description"])
         act.add_argument("--settle", type=json.loads, default=argparse.SUPPRESS)
@@ -199,7 +211,9 @@ def main():
                        "drag": ("x", "y", "toX", "toY"), "scroll": ("x", "y", "dx", "dy")}.items():
         act = action_parser(op)
         for field in fields:
-            if op == "long_press" and field == "duration":
+            if op == "click":
+                act.add_argument(field, type=int, nargs="?", default=argparse.SUPPRESS)
+            elif op == "long_press" and field == "duration":
                 act.add_argument(field, type=int, nargs="?", default=500)
             else:
                 prop = TOOL_SCHEMAS[op]["inputSchema"]["properties"][field]
@@ -226,11 +240,24 @@ def main():
     calibrate.add_argument("--home-button", choices=("yes","no"), help="设备是否有实体主屏幕按键")
     doctor = sub.add_parser("doctor", help="只读核对当前设备方向、标定档案和可用能力。")
     doctor.add_argument("target", nargs="?", metavar="设备", default=None)
+    recording = sub.add_parser("recording", help="录制有线设备画面，或管理录屏目录。")
+    recording.add_argument("action", choices=("status", "start", "stop", "folder", "crop"))
+    recording.add_argument("--path", help="保存到已存在的文件夹，配合 folder 使用。")
+    recording.add_argument("--hide-top", choices=("on", "off"), help="配合 crop 使用，裁掉顶部 12%%。")
+    recording.add_argument("--lossless", action="store_true", help="仅本次 start 使用无损 MOV，约 20 至 30 GB/分钟，实际取决于分辨率和帧率。")
     sub.add_parser("host-state", help="只读查看双主机状态。")
     sub.add_parser("switch", help="切换输入并核对是否可写。").add_argument("host", metavar="设备")
-    device_commands = (set(TOOL_SCHEMAS) - {"list_devices"}) | {"call", "doctor", "calibrate"}
+    device_commands = (set(TOOL_SCHEMAS) - {"list_devices"}) | {"call", "doctor", "calibrate", "recording"}
     for name in device_commands:
         sub.choices[name].add_argument("--device", metavar="ID或名称", default=argparse.SUPPRESS)
+    for name in (*MAC_ACTIONS, "mac_elements"):
+        act = sub.choices[name]
+        for key, prop in MAC_FIELDS.items():
+            flags = ("--discard-unsaved", "--discardUnsaved") if key == "discardUnsaved" else ("--" + key,)
+            options = {"action": "store_true"} if prop["type"] == "boolean" else {"type": int if prop["type"] == "integer" else str}
+            act.add_argument(*flags, dest=key, default=argparse.SUPPRESS, help=prop["description"], **options)
+    sub.choices["mac_elements"].add_argument("--limit", type=int, default=argparse.SUPPRESS)
+    sub.choices["type"].add_argument("--append", action="store_true", default=argparse.SUPPRESS)
     ns = vars(parser.parse_args())
     op = ns.pop("op")
     device = ns.pop("device", None)
@@ -238,13 +265,14 @@ def main():
         raise ValueError("--device 只适用于设备工具。")
     if op == "setup":
         from client_setup import configure
-        cli = BUNDLE.bundle / "Contents/MacOS/ipaduse"
-        print(configure(ns["client"], str(cli), ns["print"]), end="")
+        cli = BUNDLE.bundle / "Contents/MacOS/deviceuse"
+        print(configure(ns["client"], str(cli), ns["print"], check=ns["check"],
+                        add_deviceuse=ns["add_deviceuse"]), end="")
         return
     if op == "mcp":
         _mcp_log("MCP 会话启动")
         try:
-            serve(request, ensure_running)
+            serve(request, ensure_running, ns.get("client"))
         except BaseException:
             _mcp_log("MCP 会话异常结束")
             raise
@@ -280,6 +308,24 @@ def main():
         if button is not None:
             fields["hasHomeButton"] = button == "yes"
         result = request("device_tool", {"device": target, "tool": op, "arguments": fields, **cli_identity()})
+    elif op == "recording":
+        action = ns["action"]
+        if ns["lossless"] and action != "start":
+            raise ValueError("--lossless 只用于 recording start。")
+        if (action == "folder") != bool(ns["path"]) or (action == "crop") != bool(ns["hide_top"]):
+            raise ValueError("folder 需指定 --path，crop 需指定 --hide-top on 或 off。")
+        if action == "start":
+            if not device:
+                raise ValueError("请用 --device 指定要录制的设备。")
+            result = request("recording_start", {"device":device, "lossless":ns["lossless"]})
+        elif device:
+            raise ValueError("--device 只用于开始录屏。")
+        elif action == "folder":
+            result = request("recording_configure", {"directory":str(Path(ns["path"]).expanduser().resolve(strict=True))})
+        elif action == "crop":
+            result = request("recording_configure", {"hideTop":ns["hide_top"] == "on"})
+        else:
+            result = request("recording_" + action, {})
     elif op == "host-state":
         result = request("host_state", {})
     else:
@@ -287,7 +333,8 @@ def main():
         if ns.get("region") is None:
             ns.pop("region", None)
         if op == "screenshot" and not ns.get("format"):
-            ns["format"] = "png" if Path(out).suffix.lower() == ".png" else "jpeg"
+            suffix = Path(out).suffix.lower()
+            ns["format"] = "jpeg" if suffix in (".jpg", ".jpeg") else "png"
         if op == "configure":
             ns = ns["settings"]
             if not isinstance(ns,dict): raise ValueError("配置必须是 JSON 对象。")
@@ -299,6 +346,9 @@ def main():
             if "device" in ns and ns["device"] != device:
                 raise ValueError("命令行与 JSON 指定了不同设备。")
             ns["device"] = device
+        if op == "click" and not {"x","y"}.issubset(ns):
+            if str(ns.get("device","")).strip().lower() != "mac" or not ns.get("element"):
+                raise ValueError("请提供 x、y 或 Mac 元素编号。")
         result = dispatch(request, op, ns)
         if out:
             save_image(result, out)

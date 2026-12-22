@@ -192,8 +192,19 @@ func findWiredScreen(family: String, expectedUSB: String? = nil, verifiedSources
     let end = ProcessInfo.processInfo.systemUptime + 16
     var previous: [String]?
     var lastPhysical: [String]?
+    // A newly started helper can see an empty discovery list while CoreMediaIO
+    // registers the USB sources. Keep a main-run-loop observer alive during retry.
+    // The pinned identity remains mandatory regardless of the discovery path.
+    var observer: AVCaptureDevice.DiscoverySession?
+    var visible = 0
+    var matching = 0
     repeat {
-        let all = externalCaptureDevices()
+        var all = externalCaptureDevices()
+        if let observer {
+            let observed = onImageCaptureQueue { observer.devices.filter { $0.isConnected && !$0.isContinuityCamera } }
+            let fresh = Set(all.map(\.uniqueID))
+            all += observed.filter { !fresh.contains($0.uniqueID) }
+        }
         let candidates = all.filter { $0.hasMediaType(.muxed) }
         let ids = all.map { $0.uniqueID }.sorted()
         if ids != previous {
@@ -211,6 +222,14 @@ func findWiredScreen(family: String, expectedUSB: String? = nil, verifiedSources
             let digests = mobile.map { wiredScreenIdentity($0.uniqueID) }
             if let index = verifiedScreenIndex(for: usbID, among: digests, bindings: bindings) {
                 return try checked(mobile[index], reason: "当前 USB 身份与已实测的完整屏幕标识匹配")
+            }
+            visible = mobile.count
+            matching = digests.filter { $0 == bindings[usbID] }.count
+            if observer == nil {
+                observer = onImageCaptureQueue {
+                    AVCaptureDevice.DiscoverySession(deviceTypes:[.external],mediaType:.muxed,position:.unspecified)
+                }
+                try enableScreenDevices()
             }
             // A pending pin must never fall through to a different screen.
         } else {
@@ -245,6 +264,8 @@ func findWiredScreen(family: String, expectedUSB: String? = nil, verifiedSources
         if Thread.isMainThread { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.25)) }
         else { Thread.sleep(forTimeInterval: 0.25) }
     } while ProcessInfo.processInfo.systemUptime < end
-    if bindings[usbID] != nil { throw CaptureFailure("USB 上有\(familyName)，但已验证的屏幕标识尚未唯一出现。") }
+    if bindings[usbID] != nil {
+        throw CaptureFailure("USB 已连接。发现 \(visible) 个移动设备画面源，匹配已登记 \(familyName) 的有 \(matching) 个。请解锁该设备并重新连接数据线。")
+    }
     throw CaptureFailure("USB 上有\(familyName)，但尚未找到可唯一对应的屏幕源。")
 }

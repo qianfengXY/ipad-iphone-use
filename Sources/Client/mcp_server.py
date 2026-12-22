@@ -18,10 +18,20 @@ def check_scroll_direction(device, name, args):
         raise HorizontalScrollUnsupported("iPhone 横向滚动可能触发页面导航。请使用 dx=0 进行纵向滚动。")
 
 
+def _host_hint():
+    # Send only a known product name, never an environment value or a session identifier.
+    markers = (("Claude Code", ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")),
+               ("Antigravity", ("ANTIGRAVITY_AGENT", "ANTIGRAVITY_CLI")),
+               ("DSH", ("DSH_SESSION_ID", "DSH_AGENT")),
+               ("Codex", ("CODEX_THREAD_ID", "CODEX_SESSION_ID")))
+    matches = [label for label, keys in markers if any(os.environ.get(k) for k in keys)]
+    return matches[0] if len(matches) == 1 else ""
+
+
 def cli_identity():
     # Commands from the same shell share a lease. Independent MCP connections use random IDs.
     key = str((os.getuid(), os.getsid(0), os.getppid(), os.environ.get("TERM_SESSION_ID", "")))
-    return {"clientID": str(uuid.uuid5(uuid.NAMESPACE_OID, key)), "clientName": f"终端 {os.getppid()}"}
+    return {"clientID": str(uuid.uuid5(uuid.NAMESPACE_OID, key)), "clientName": "终端", "clientHint": _host_hint()}
 
 
 def dispatch(request, name, args, client=None):
@@ -30,9 +40,13 @@ def dispatch(request, name, args, client=None):
     args = dict(args)
     if name == "list_devices":
         return request(name, dict(client))
-    device = args.pop("device", "ipad")
+    device = args.pop("device", "mac" if name in MAC_READS else "ipad")
     if not isinstance(device, str) or not device.strip():
-        raise ValueError("请提供设备 id、名称、ipad 或 iphone。")
+        raise ValueError("请提供设备 id、名称、ipad、iphone 或 mac。")
+    if device.strip().lower() == "mac":
+        device = "mac"
+    elif name in MAC_READS:
+        raise ValueError("mac_apps 和 mac_elements 只用于 mac。")
     if name == "batch":
         steps = []
         for step in args.get("actions", []):
@@ -42,10 +56,19 @@ def dispatch(request, name, args, client=None):
             if fields.pop("device", device) != device:
                 raise ValueError("一个批次只能操作同一台设备。")
             check_scroll_direction(device, step.get("op"), fields)
+            if device == "mac":
+                step = {**step, "op": MAC_READS.get(step.get("op"), step.get("op"))}
             steps.append({**step, "args": fields})
         args["actions"] = steps
     else:
         check_scroll_direction(device, name, args)
+    # Mac text (including mixed-language batches) must never enter the mobile
+    # clipboard, keyboard, device reservation or screenshot workflows.
+    if device == "mac":
+        return request("device_tool", {**client, "device": "mac", "tool": MAC_READS.get(name, name),
+                                       "arguments": args})
+    if set(MAC_FIELDS).intersection(args) or any(set(MAC_FIELDS).intersection(step["args"]) for step in args.get("actions", [])):
+        raise ValueError("Mac 窗口和元素参数需要指定 device=mac。")
     if name == "configure" and "defaultDevice" in args:
         return request("configure", {**args, "device": device, **client})
 
@@ -141,42 +164,67 @@ CONFIG = {name: {"type":"integer","minimum":low,"maximum":high} for name,low,hig
     ("downMs",0,1000),("upMs",0,1000),("clickMs",0,1000),("minMs",0,60000),("maxMs",0,60000),
     ("frameGapMs",1,60000),("lumaDelta",0,255),("changedPermille",0,999),("iphoneIdleSeconds",1,3600),
     ("ipadCaptureIdleSeconds",1,3600),("previewActions",0,1))}
+MAC_READS = {"mac_apps": "list_apps", "mac_elements": "elements"}
+MAC_ACTIONS = ("screenshot", "ocr", "click", "type", "key", "scroll", "tap_text", "wait_for_text", "open_app", "batch")
+MAC_FIELDS = {
+    "app": {**TEXT, "description": "Mac 应用名或 bundle ID。"},
+    "window": {**PIXEL, "description": "mac_apps 返回的窗口号，优先于 app。"},
+    "title": {**TEXT, "description": "与 app 搭配，按窗口标题包含的文字筛选。"},
+    "element": {**TEXT, "description": "最近一次 mac_elements 的元素编号，如 e0，可用于 click 或 type。"},
+    "find": {**TEXT, "description": "mac_elements 按标签或值包含的文字筛选。"},
+    "all": {**FLAG, "description": "mac_elements 同时列出纯文字。"},
+    "discardUnsaved": {**FLAG, "description": "仅确认可丢弃未保存内容时，才为 cmd+w 显式设为 true。"},
+}
+MAC_HELP = ("坐标是目标窗口原始截图的像素，左上角为原点。element 编号取自最近一次 mac_elements，"
+            "默认只列可按、可编辑的元素。")
 TOOL_SCHEMAS = {
-    "list_devices": tool("列出登记设备、USB 和配对状态、默认设备以及当前占用客户端。"),
+    "mac_apps": tool("只读列出 Mac 窗口、应用和授权状态。用 window 或 app 定位。" + MAC_HELP),
+    "mac_elements": tool("只读查看指定 Mac 窗口的元素。用 all 或 find 扩展范围。" + MAC_HELP,
+                         {**MAC_FIELDS, "limit": {"type":"integer","minimum":20,"maximum":600}}),
+    "list_devices": tool("列出登记设备、默认设备和占用客户端。Mac 控制启用时也会列出 mac。"),
     "configure": tool("读取或原子更新输入和画面稳定参数。defaultDevice 可用设备 id 或名称设置该类型的默认设备。",
                       {**CONFIG, "defaultDevice": {"anyOf": [TEXT, {"const": True}]}}),
     "status": tool("读取有线采集、全分辨率尺寸、方向与输入后端连接状态。"),
-    "screenshot": tool("获取半尺寸 JPEG 或指定区域的原生像素。", IMAGE),
-    "ocr": tool("识别中英文文字并返回原图坐标。", {"region": REGION}),
+    "screenshot": tool("iPad、iPhone 默认返回原分辨率无损 PNG。可用 scale=0.5 和 format=jpeg 减小图片。Mac 默认半尺寸 JPEG，按原始窗口像素定位。", dict(IMAGE)),
+    "ocr": tool("识别中英文文字并返回原图坐标。Mac 可选择快速模式。", {"region": REGION, "fast": FLAG}),
     "move": action("移动到全分辨率截图的像素坐标。", XY, ("x", "y")),
-    "click": action("点击屏幕坐标。", {**XY, "count": {"type": "integer", "enum": [1, 2]},
+    "click": action("点击 x、y 坐标，Mac 也可只传 element。", {**XY, "count": {"type": "integer", "enum": [1, 2]},
                                      "button": {"type": "string", "enum": ["left", "right", "middle"]}}, ("x", "y")),
     "long_press": action("长按指定坐标，duration 单位为毫秒。", {**XY, "duration": {"type":"integer","minimum":0,"maximum":60000}}, ("x", "y")),
     "drag": action("沿给定路径拖动，duration 单位为毫秒。", {**XY, "toX": PIXEL, "toY": PIXEL,
                    "duration": {"type":"integer","minimum":0,"maximum":60000}, "path": {"type": "array", "items": tool("", XY, ("x", "y"))["inputSchema"]}},
                    ("x", "y", "toX", "toY")),
     "scroll": action(SCROLL_DESCRIPTION, SCROLL_FIELDS, ("x", "y", "dx", "dy")),
-    "type": action("输入文字。ASCII 直接按键；中文等非 ASCII 文字自动走通用剪贴板粘贴或简体拼音候选选字，并用 OCR 核对。method 可强制 clipboard 或 pinyin。",
+    "type": action("Mac 优先从光标插入，指定 element 时默认替换文本框内容。移动设备的 ASCII 直接按键；中文等非 ASCII 文字自动走通用剪贴板粘贴或简体拼音候选选字，并用 OCR 核对。method 可强制 clipboard 或 pinyin。",
                    {"text": TEXT, "submit": FLAG, "method": {"type": "string", "enum": ["auto", "keyboard", "clipboard", "pinyin"]}}, ("text",)),
     "paste_image": action("把 Mac 上的一张图片文件（PNG/JPEG 等，给绝对路径）经通用剪贴板粘贴到已标定设备的当前光标处，并核对画面。粘贴后会自动恢复 Mac 原来的剪贴板。",
                           {"path": TEXT}, ("path",)),
-    "key": action("按下并松开一个键或组合键。", {"key": TEXT}, ("key",)),
+    "key": action("按键。Mac 的 Command 组合只支持全选和关窗，关窗需明确 discardUnsaved=true。", {"key": TEXT}, ("key",)),
     "home": action("返回所选设备的主屏幕。"),
     "app_switcher": action("打开所选设备的 App 切换器，并等卡片停稳后返回。"),
-    "open_app": action("通过聚焦搜索打开指定 App。", {"name": TEXT}, ("name",)),
+    "open_app": action("移动设备通过聚焦搜索打开 App。Mac 在后台打开获准应用。", {"name": TEXT}, ("name",)),
     "tap_text": action("按阅读顺序点选识别到的文字，返回候选框。", TEXT_LOOKUP, ("text",)),
     "wait_for_text": tool("等文字出现或消失。", {**TEXT_LOOKUP, "gone": FLAG}, ("text",)),
     "wait_until_stable": tool("等待两帧画面稳定。", {"minMs": PIXEL, "maxMs": PIXEL}),
     "wait": tool("等待指定毫秒数。", {"ms": {"type": "integer", "minimum": 0, "maximum": 60000}}, ("ms",)),
-    "batch": tool("依次执行输入动作或等待，最后返回一张截图。", {**IMAGE, "screenshot": FLAG, "settle": SETTLE, "actions": {"type": "array", "maxItems": 128,
+    "batch": tool("依次执行同设备动作或等待。移动设备默认返回截图，Mac 仅在显式截图步骤中取图。", {**IMAGE, "screenshot": FLAG, "settle": SETTLE, "actions": {"type": "array", "maxItems": 128,
                   "items": tool("", {"op": TEXT, "args": {"type": "object"}}, ("op", "args"))["inputSchema"]}}, ("actions",)),
 }
 
 
 for name, spec in TOOL_SCHEMAS.items():
+    schema = spec["inputSchema"]
     if name != "list_devices":
-        spec["inputSchema"]["properties"]["device"] = {"type": "string", "minLength": 1, "default": "ipad",
-            "description": "登记设备的 id 或名称。ipad 和 iphone 指向对应类型的默认设备。"}
+        schema["properties"]["device"] = {"type": "string", "minLength": 1,
+            "default": "mac" if name in MAC_READS else "ipad",
+            "description": "设备 id 或名称。ipad、iphone 指向各自默认设备。mac 表示本机，需开启「Mac 控制」。"}
+    if name in MAC_ACTIONS:
+        schema["properties"].update(MAC_FIELDS)
+        spec["description"] += " Mac 用 app 或 window 定位，坐标为目标窗口原始截图像素。"
+    if name == "click":
+        schema.pop("required")
+    if name == "type":
+        schema["properties"]["append"] = FLAG
 
 
 class RPCError(Exception):
@@ -227,10 +275,10 @@ def validate(value, schema):
             raise RPCError(-32602, "数值超出范围。")
 
 
-def serve(request, ensure_running):
+def serve(request, ensure_running, client_name=None):
     initialized = False
     checked = False
-    client = {"clientID": str(uuid.uuid4()), "clientName": "MCP 客户端"}
+    client = {"clientID": str(uuid.uuid4()), "clientName": client_name or "MCP 客户端"}
 
     def request_connected(op, fields):
         try:
@@ -262,18 +310,20 @@ def serve(request, ensure_running):
                 if not isinstance(version, str):
                     raise RPCError(-32602, "缺少协议版本。")
                 result = {"protocolVersion": version if version in VERSIONS else VERSIONS[0],
-                          "capabilities": {"tools": {}}, "serverInfo": {"name": "ipaduse", "version": "0.1.0"}}
+                          "capabilities": {"tools": {}}, "serverInfo": {"name": "deviceuse", "version": "0.1.0"}}
                 if not checked:
                     try:
                         ensure_running()
                         checked = True
                     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
                         raise RPCError(-32000, str(exc)) from exc
-                if not initialized:
+                if not initialized and not client_name:
                     info = params.get("clientInfo")
-                    label = info.get("name") if isinstance(info, dict) else None
-                    if isinstance(label, str):
-                        client["clientName"] = "".join(ch for ch in label if ch.isprintable()).strip()[:64] or client["clientName"]
+                    if isinstance(info, dict):
+                        for key, target in (("name", "clientName"), ("title", "clientTitle")):
+                            label = info.get(key)
+                            if isinstance(label, str) and label.strip():
+                                client[target] = "".join(ch for ch in label if ch.isprintable()).strip()[:64]
                 initialized = True
             elif method == "ping":
                 result = {}
@@ -283,9 +333,17 @@ def serve(request, ensure_running):
                 result = {"tools": [dict(name=name, **spec) for name, spec in TOOL_SCHEMAS.items()]}
             elif method == "tools/call":
                 name, args = params.get("name"), params.get("arguments", {})
-                if not isinstance(name, str) or name not in TOOL_SCHEMAS:
+                if name == "calibrate" and isinstance(args, dict) and str(args.get("device", "")).strip().lower() == "mac":
+                    # CLI-only mobile operation. Preserve the device's disabled/unsupported error
+                    # for a direct Mac request without advertising mobile calibration as a new tool.
+                    pass
+                elif isinstance(name, str) and name in TOOL_SCHEMAS:
+                    validate(args, TOOL_SCHEMAS[name]["inputSchema"])
+                else:
                     raise RPCError(-32602, "未知工具。")
-                validate(args, TOOL_SCHEMAS[name]["inputSchema"])
+                if name == "click" and not {"x","y"}.issubset(args):
+                    if args.get("device","").strip().lower() != "mac" or not args.get("element"):
+                        raise RPCError(-32602, "请提供 x、y 或 Mac 元素编号。")
                 try:
                     output = dispatch(request_connected, name, args, client=client)
                     data = output.pop("data", None)

@@ -4,6 +4,11 @@ import Foundation
 enum InputAction: String, CaseIterable {
     case move, click, longPress = "long_press", drag, scroll, type, key, home
     case appSwitcher = "app_switcher", openApp = "open_app"
+    // Private direct-preview actions, never accepted as a tool or a batch step.
+    case doubleHome = "double_home"
+    case padNavigation = "ipad_navigation"
+
+    var directOnly: Bool { self == .doubleHome || self == .padNavigation }
 }
 
 enum AppSwitcherRoute: String {

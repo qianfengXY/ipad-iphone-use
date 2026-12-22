@@ -87,7 +87,7 @@ def embed(contents):
     subprocess.run(["/usr/bin/clang", "-target", "arm64-apple-macosx26.0", "-O2", "-Werror",
                     "-I", str(headers), "Sources/Client/EmbeddedClient.c", "-L", str(frameworks),
                     "-lpython3.13", "-Wl,-rpath,@executable_path/../Frameworks",
-                    "-o", str(contents / "MacOS/ipaduse")], cwd=ROOT, check=True)
+                    "-o", str(contents / "MacOS/deviceuse")], cwd=ROOT, check=True)
 
 
 if __name__ == "__main__":

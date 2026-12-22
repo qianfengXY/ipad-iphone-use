@@ -78,8 +78,8 @@ struct DeviceRegistry {
 
     private func customDisplay(_ name: String) throws -> String {
         let text = try display(name), selector = text.lowercased()
-        guard !["ipad","iphone"].contains(selector), !isDeviceID(selector) else {
-            throw ServiceError("invalid_device_name","显示名与设备选择器冲突。请使用 iPad、iPhone 和 24 位十六进制 ID 以外的名称。")
+        guard !["ipad","iphone","mac"].contains(selector), !isDeviceID(selector) else {
+            throw ServiceError("invalid_device_name","显示名与设备选择器冲突。请使用 iPad、iPhone、Mac 和 24 位十六进制 ID 以外的名称。")
         }
         return text
     }

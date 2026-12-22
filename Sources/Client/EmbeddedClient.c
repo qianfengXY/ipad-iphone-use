@@ -30,7 +30,7 @@ int main(int argc, char **argv) {
         if (!slash) return 64;
         *slash = '\0';
     }
-    if (snprintf(entry, sizeof(entry), "%s/Resources/Client/ipaduse", path) >= sizeof(entry)) return 64;
+    if (snprintf(entry, sizeof(entry), "%s/Resources/Client/deviceuse", path) >= sizeof(entry)) return 64;
     argv[0] = entry;
 
     PyPreConfig pre;

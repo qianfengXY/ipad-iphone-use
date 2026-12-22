@@ -5,7 +5,12 @@ umask 077
 cd "$(dirname "$0")/.."
 root=$(pwd -P)
 test "$(uname -m)" = arm64 || { echo '请使用 Apple 芯片的 Mac 构建。' >&2; exit 1; }
-mkdir -p .build/cache dist
+case "${1:-}" in
+    "") mkdir -p dist ;;
+    --side-by-side) ;;
+    *) echo '用法：scripts/package-mac.sh [--side-by-side]' >&2; exit 2 ;;
+esac
+mkdir -p .build/cache
 job=$(mktemp -d "$root/.build/package-XXXXXXXX")
 export TMPDIR="$job/tmp" CLANG_MODULE_CACHE_PATH="$root/.build/cache/clang"
 name="iPad & iPhone Use.app"
@@ -16,12 +21,16 @@ res="$contents/Resources"
 mkdir -p "$TMPDIR" "$contents/MacOS" "$helpers" "$res/Client" "$job/image"
 cp Resources/Info.plist "$contents/"
 id=$(/usr/bin/plutil -extract CFBundleIdentifier raw -o - "$contents/Info.plist")
+if [ "${1:-}" = --side-by-side ]; then
+    id="$id.macdev"
+    /usr/bin/plutil -replace CFBundleIdentifier -string "$id" "$contents/Info.plist"
+fi
 /usr/bin/plutil -replace CFBundleURLTypes -json "[{\"CFBundleURLName\":\"$id\",\"CFBundleURLSchemes\":[\"$id\"]}]" "$contents/Info.plist"
 cp Resources/AppIcon.icns Resources/MenuBarTemplate*.png Resources/scroll-calibration.json \
     LICENSE Resources/Expat.txt "$res/"
 cp Sources/Client/app_runtime.py Sources/Client/mcp_server.py Sources/Client/textinput.py \
     Sources/Client/client_setup.py Sources/Client/clipboard.js "$res/Client/"
-cp Sources/Client/cli.py "$res/Client/ipaduse"
+cp Sources/Client/cli.py "$res/Client/deviceuse"
 
 sign() {
     /usr/bin/codesign --force --sign - --identifier "$2" --timestamp=none "$1"
@@ -38,13 +47,16 @@ for file in "$contents"/Frameworks/*; do
     module=$(basename "$file" | cut -d . -f1 | tr _ -)
     sign "$file" "$id.runtime.$module"
 done
-sign "$contents/MacOS/ipaduse" "$id.cli"
-"$contents/MacOS/ipaduse" --help >/dev/null
+sign "$contents/MacOS/deviceuse" "$id.cli"
+ln -s deviceuse "$contents/MacOS/ipaduse"
+"$contents/MacOS/deviceuse" --help > "$job/deviceuse-help"
+"$contents/MacOS/ipaduse" --help | cmp "$job/deviceuse-help" -
+"$contents/MacOS/deviceuse" recording --help >/dev/null
 
 echo '正在构建 Mac 应用…'
 /usr/bin/clang -target "$target" -fobjc-arc -Wall -Wextra -Werror "-ffile-prefix-map=$root=." \
     -c Sources/Transport/DirectPeer.m -o "$job/direct.o"
-compile Sources/Shared/AppPaths.swift Sources/Daemon/*.swift Sources/Screen/*.swift -o "$helpers/capture"
+compile -O Sources/Shared/AppPaths.swift Sources/Shared/ControlClient.swift Sources/Daemon/*.swift Sources/Mac/*.swift Sources/Screen/*.swift Sources/Preview/PreviewPixels.swift Sources/Preview/PreviewClock.swift -o "$helpers/capture"
 compile Sources/Shared/*.swift Sources/Publisher/*.swift Sources/Input/*.swift \
     Sources/Daemon/DeviceRegistry.swift Sources/Daemon/DeviceProfile.swift Sources/Daemon/LocalServer.swift \
     Sources/Daemon/InputBackend.swift Sources/Daemon/RuntimeSettings.swift -o "$helpers/publisher"
@@ -54,9 +66,9 @@ compile -parse-as-library Sources/Shared/*.swift -import-objc-header Sources/Tra
     Sources/Input/KeyboardReport.swift Sources/Input/HIDReportActions.swift Sources/Input/ClassicHIDDescriptor.swift \
     "$job/direct.o" -framework CoreBluetooth -framework IOBluetooth -o "$helpers/writer"
 compile -O Sources/Recovery/PointerDifference.swift -o "$helpers/pointer-difference"
-compile Sources/App/*.swift Sources/Input/ClassicHIDDescriptor.swift Sources/Preview/*.swift \
+compile -O Sources/Shared/ControlClient.swift Sources/Screen/ScreenDiscovery.swift Sources/Mac/MacControlSettings.swift Sources/App/*.swift Sources/Input/ClassicHIDDescriptor.swift Sources/Daemon/PhoneNotificationCenter.swift Sources/Preview/*.swift \
     -framework ServiceManagement -framework IOBluetooth -framework AppKit -framework AVFoundation \
-    -framework CoreBluetooth -o "$contents/MacOS/DeviceUse"
+    -framework CoreBluetooth -o "$contents/MacOS/DeviceUseApp"
 for role in capture publisher writer pointer-difference; do
     sign "$helpers/$role" "$id.$role"
 done
@@ -64,6 +76,10 @@ sign "$app" "$id"
 chmod -R go+rX "$app"
 /usr/bin/codesign --verify --deep --strict "$app"
 
+if [ "${1:-}" = --side-by-side ]; then
+    printf '并排构建：%s\n' "$app"
+    exit 0
+fi
 echo '正在生成安装盘…'
 mv "$app" "$job/image/"
 cp Resources/QuickStart.txt "$job/image/使用说明.txt"

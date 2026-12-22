@@ -50,14 +50,7 @@ func externalCaptureDevices() -> [AVCaptureDevice] {
 }
 
 func enableScreenDevices() throws {
-    var address = CMIOObjectPropertyAddress(
-        mSelector: CMIOObjectPropertySelector(kCMIOHardwarePropertyAllowScreenCaptureDevices),
-        mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeGlobal),
-        mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementMain)
-    )
-    var enabled: UInt32 = 1
-    let status = CMIOObjectSetPropertyData(CMIOObjectID(kCMIOObjectSystemObject), &address, 0, nil,
-                                           UInt32(MemoryLayout.size(ofValue: enabled)), &enabled)
+    let status = setScreenDiscovery(true)
     guard status == noErr else { throw CaptureFailure("CoreMediaIO 启用本进程的屏幕采集设备失败，OSStatus \(status)。") }
 }
 

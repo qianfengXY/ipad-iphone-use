@@ -18,7 +18,7 @@ final class CalibrationScreen {
     }
 
     func fail(_ message: String) -> ServiceError {
-        ServiceError("calibration_required", message + " 请使用 ipaduse calibrate \(host.rawValue) 重验。")
+        ServiceError("calibration_required", message + " 请使用 deviceuse calibrate \(host.rawValue) 重验。")
     }
 
     private func stampedFrame() throws -> (image: CGImage, sequence: UInt64, capturedAt: Double, source: String) {

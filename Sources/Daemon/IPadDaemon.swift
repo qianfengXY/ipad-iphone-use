@@ -85,9 +85,9 @@ final class IPadDaemon {
     }
 
     private func screenshot(_ args: Object, textOnly: Bool = false, fast: Bool = false, compact: Bool = false, rememberSize: Bool = true) throws -> Object {
-        let scale = try number(args["scale"] ?? 0.5, field: "scale")
+        let scale = try number(args["scale"] ?? 1.0, field: "scale")
         guard (0 < scale && scale <= 1) else { throw invalid("scale") }
-        guard let format = (args["format"] ?? "jpeg") as? String, ["png", "jpeg"].contains(format) else {
+        guard let format = (args["format"] ?? "png") as? String, ["png", "jpeg"].contains(format) else {
             throw invalid("format")
         }
         let ocr = try flag(args, "ocr", default: false)
@@ -325,6 +325,7 @@ final class IPadDaemon {
         }
         var arguments = args
         arguments.removeValue(forKey:"_observedSize")
+        arguments.removeValue(forKey:"buttons")
         if action == .appSwitcher {
             arguments.removeValue(forKey: "hasHomeButton")
             if let hasButton = try resolveHomeButton?() { arguments["hasHomeButton"] = hasButton }
@@ -348,6 +349,150 @@ final class IPadDaemon {
         let arguments = try prepared(action, args, observedSize: observedSize)
         try backend.perform(action, arguments: arguments)
         preview.record(host, action, arguments, deviceID:deviceID)
+    }
+
+    // The direct preview already holds the selected device turn and a live screen demand.
+    // Use that screen's size and hardware, never coordinates or a model supplied by the caller.
+    func navigate(_ action: String, width: Int, height: Int) throws {
+        try actions.withLock {
+            let before = screen.currentFingerprint
+            do {
+                // A bottom swipe can resolve to Home or, after a pause, the switcher.
+                // On the notification cover both should reveal the underlying screen.
+                if host == .iphone, action == "home" || action == "switcher",
+                   let view = try? screen.scrollFrame() {
+                    guard view.image.width == width, view.image.height == height else { throw ScreenReflow() }
+                    if PhoneNotificationCenter.isVisible(in:view.image) {
+                        try perform(.key,["key":"escape"])
+                        _ = screen.waitUntilStable(minMs:320,maxMs:850)
+                        guard let after = try? screen.scrollFrame(), after.source == view.source,
+                              after.sequence != view.sequence,
+                              !PhoneNotificationCenter.isVisible(in:after.image) else {
+                            throw ServiceError("navigation_unconfirmed","未确认通知中心已收起，请查看手机画面。")
+                        }
+                        return
+                    }
+                    // Cmd-H alone is ignored by the iPhone card view.
+                    if action == "home", PhoneAppCards.detect(view.image) != nil {
+                        try backend.perform(.doubleHome,arguments:[:])
+                        _ = screen.waitUntilStable(minMs:520,maxMs:880)
+                    }
+                }
+                switch action {
+                case "back":
+                    try perform(.key,["key":"cmd+["])
+                case "home":
+                    var reference = before
+                    if host == .iphone, before?.isDark == true {
+                        // A sleeping lock screen spends the first input on waking. Wake it, then compare.
+                        try perform(.move,["x":width/2,"y":height/2],observedSize:[width,height])
+                        _ = screen.waitUntilStable(minMs:300,maxMs:650)
+                        reference = screen.currentFingerprint
+                    }
+                    // On iPad a single consumer Home can dismiss the cards back
+                    // into the app. Use Cmd-H and the existing stable-frame check.
+                    _ = try step("home",args:[:])
+                    if host == .iphone, let reference {
+                        let settled = screen.waitUntilStable(minMs:320,maxMs:750)
+                        if settled["stable"] as? Bool == true, let after = screen.currentFingerprint,
+                           reference.matches(after,delta:12,permille:30) {
+                            // The lock screen ignores Cmd-H. Swipe up from the bottom edge as a finger would.
+                            try perform(.drag,["x":width/2,"y":height-12,"toX":width/2,"toY":height*45/100,
+                                               "duration":300],observedSize:[width,height])
+                        }
+                    }
+                case "switcher":
+                    if host == .iphone {
+                        try backend.perform(.doubleHome,arguments:[:])
+                    } else {
+                        try openPadSwitcher(width:width,height:height)
+                    }
+                case "previousApp", "nextApp":
+                    if host == .iphone {
+                        try selectRecentPhoneApp(width:width,height:height)
+                    } else {
+                        let button = try resolveHomeButton?()
+                        try AppSwitcherRoute(hasHomeButton:button).requireGesture()
+                        let fields = try Self.appSwipe(width:width,height:height,right:action == "previousApp")
+                        try perform(.drag,fields,observedSize:[width,height])
+                    }
+                default:
+                    throw ServiceError("invalid_argument","未知的导航操作。")
+                }
+                // A successful Bluetooth write does not mean that iOS accepted the shortcut.
+                // Do not retry or click an assumed location if the app ignored it.
+                if action != "home", let before {
+                    _ = screen.waitUntilStable(minMs:240,maxMs:620)
+                    if let after = screen.currentFingerprint, before.matches(after,delta:12,permille:20) {
+                        let hint = action == "back" ? "当前页面可能不支持 ⌘[，可点 App 内的返回按钮。" :
+                            "设备画面没有明显变化，未能确认 App 切换。"
+                        throw ServiceError("navigation_unconfirmed",hint)
+                    }
+                }
+            } catch is ScreenReflow {
+                throw ServiceError("screen_changed","设备画面尺寸已变化，请按新画面重新操作。")
+            }
+        }
+    }
+
+    // Only opening the switcher uses double Home. Keep the hardware and
+    // geometry checks for both the fast path and older workers.
+    private func openPadSwitcher(width: Int, height: Int) throws {
+        let args = try prepared(.appSwitcher,[:],observedSize:[width,height])
+        if try Self.sendPadSwitcher(via:backend) {
+            preview.record(host,.appSwitcher,args,deviceID:deviceID)
+        } else {
+            try perform(.appSwitcher,[:],observedSize:[width,height])
+        }
+    }
+
+    static func sendPadSwitcher(via backend: InputBackend) throws -> Bool {
+        do {
+            try backend.perform(.padNavigation,arguments:["action":"switcher"])
+            return true
+        } catch let error as ServiceError where error.code == "unknown_op" || error.code == "home_report_unavailable" {
+            // Both rejections precede the first write. Never retry after a partial
+            // key sequence, a lost reply, a target mismatch, or a slow animation.
+            return false
+        }
+    }
+
+    // iPhone presents the previous app in the middle. Swiping either way toggles
+    // the two most recent apps without a stored list of names or screenshots.
+    private func selectRecentPhoneApp(width: Int, height: Int) throws {
+        let original = try screen.scrollFrame()
+        let open = PhoneAppCards.detect(original.image) == nil
+        if open { try backend.perform(.doubleHome,arguments:[:]) }
+        let start = ProcessInfo.processInfo.systemUptime
+        let timeout = start + (open ? 1.6 : 0.8)
+        if open { _ = screen.waitUntilStable(minMs:520,maxMs:950) }
+        var candidate: (cards: PhoneAppCards, time: Double)?
+        while ProcessInfo.processInfo.systemUptime < timeout {
+            let view = try screen.scrollFrame()
+            guard view.source == original.source, view.image.width == width, view.image.height == height else {
+                throw ScreenReflow()
+            }
+            if view.capturedAt > start, ProcessInfo.processInfo.systemUptime - view.capturedAt < 0.25,
+               let cards = PhoneAppCards.detect(view.image) {
+                if let previous = candidate, previous.cards == cards, view.capturedAt - previous.time >= 0.08 {
+                    let tap = cards.selection(width:width,height:height)
+                    try perform(.click,["x":tap.x,"y":tap.y],observedSize:[width,height])
+                    return
+                }
+                if candidate?.cards != cards { candidate = (cards,view.capturedAt) }
+            } else { candidate = nil }
+            Thread.sleep(forTimeInterval:0.045)
+        }
+        throw ServiceError("cards_unconfirmed","未识别到稳定的 iPhone 多任务卡片，未自动点按。请在多任务中选择 App。")
+    }
+
+    static func appSwipe(width: Int, height: Int, right: Bool) throws -> Object {
+        guard width > 2, height > 2 else { throw invalid("screenWidth") }
+        let direction = right ? 1 : -1
+        let edge = min(width,height)
+        let y = height - 1 - max(1,edge / 80)
+        return ["x":width / 2 - direction * edge / 14,"y":y,
+                "toX":width / 2 + direction * (edge * 2 / 5),"toY":y,"duration":290]
     }
 
     private func scroll(_ args: Object) throws -> Object {
@@ -399,7 +544,7 @@ final class IPadDaemon {
             if let next, next.source == before.source,
                next.image.width != width || next.image.height != height {
                 // Scroll was delivered in the old orientation. Return a current frame without replaying it.
-                let view = try screenshot(["scale":0.5])
+                let view = try screenshot([:])
                 result.merge(view) { _, new in new }
                 result["screenChanged"] = true
             }
@@ -468,7 +613,7 @@ final class IPadDaemon {
             preview.record(host, .openApp, [:], deviceID:deviceID)
             return result
         default:
-            guard let action = InputAction(rawValue: op) else { throw ServiceError("unknown_op", "未知操作 \(op)。") }
+            guard let action = InputAction(rawValue: op), !action.directOnly else { throw ServiceError("unknown_op", "未知操作 \(op)。") }
             let submit = action == .type ? try flag(args, "submit", default: false) : false
             try perform(action, args)
             if submit { try backend.perform(.key, arguments: ["key": "return"]) }
@@ -493,7 +638,7 @@ final class IPadDaemon {
     }
 
     private func refreshedView() throws -> Object {
-        var view = try screenshot(["scale": 0.5])
+        var view = try screenshot([:])
         view["performed"] = false
         view["screenChanged"] = true
         view["message"] = "屏幕尺寸已变化。这是最新画面，请按新画面确定目标坐标。"
@@ -579,8 +724,8 @@ func runIPadDaemon() {
         let server = try LocalServer(directory: directory)
         let screen = LiveScreen()
         let daemon = DeviceService(screen: screen, directory: directory)
-        server.start(preview: daemon.preview.stream) { try daemon.handle(op: $0, args: $1) }
-        daemon.restoreOnStartup()
+        server.start(preview: daemon.preview.stream, identify: ControlClient.identify) { try daemon.handle(op: $0, args: $1) }
+        if ProcessInfo.processInfo.environment["IPADUSE_MAC_ONLY"] != "1" { daemon.restoreOnStartup() }
         withExtendedLifetime((server, screen, daemon)) { RunLoop.main.run() }
     } catch {
         let reason = error.localizedDescription + "\n"

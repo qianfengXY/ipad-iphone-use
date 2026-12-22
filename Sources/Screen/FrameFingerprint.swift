@@ -37,6 +37,9 @@ struct FrameFingerprint {
         samples = values
     }
 
+    // Nearly black all over, as a sleeping lock screen is.
+    var isDark: Bool { !samples.isEmpty && samples.reduce(0) { $0 + Int($1) } / samples.count < 24 }
+
     func matches(_ other: FrameFingerprint, delta: Int, permille: Int) -> Bool {
         guard width == other.width, height == other.height else { return false }
         var changed = 0

@@ -198,7 +198,7 @@ class Session:
         if (not profile.get("deviceID") or not profile.get("sourceTag")
                 or not isinstance(box, list) or len(box) != 4 or any(type(v) is not int for v in box)
                 or not (0 <= box[0] < box[2] <= w and 0 <= box[1] < box[3] <= h)):
-            raise TextInputError("calibration_required", "当前设备及方向没有有效的搜索框标定，请运行 ipaduse calibrate。")
+            raise TextInputError("calibration_required", "当前设备及方向没有有效的搜索框标定，请运行 deviceuse calibrate。")
         self.profile = profile
 
     def check_frame(self):

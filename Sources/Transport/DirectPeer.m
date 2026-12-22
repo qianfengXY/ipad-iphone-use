@@ -159,7 +159,7 @@ typedef void (^ChannelCallback)(CBL2CAPChannel *, NSInteger);
     size_t length=sizeof(build);
     if (sysctlbyname("kern.osversion",build,&length,NULL,0)!=0) return NO;
     // Only bind the private callback on systems with the expected ABI.
-    if (strcmp(build, "25G83") && strcmp(build, "26B131")) return NO;
+    if (strcmp(build, "25G83") && strcmp(build, "26B131") && strcmp(build, "26C62")) return NO;
     if (!sameInManager || ![self bindCallback]) return NO;
     [self event:@"prepared" fields:@{@"pinnedPairedPeer":@YES,@"identityInCoordinatorPeers":@(sameInManager),
         @"mapType":map?NSStringFromClass([map class]):@"",@"openEncoding":@(method_getTypeEncoding(method)),

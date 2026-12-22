@@ -6,9 +6,95 @@ import OSLog
 import UniformTypeIdentifiers
 import VideoToolbox
 
-final class LiveScreen: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
+// A capture ID can be correct while the first frames belong to the other
+// attached device. Calibrated dimensions can veto a conflicting frame, never
+// select a source or replace the USB and capture ID checks.
+struct WiredFrameCheck {
+    struct Size: Hashable {
+        let short, long: Int
+        init(_ width: Int, _ height: Int) {
+            short = min(width,height)
+            long = max(width,height)
+        }
+    }
+
+    private let conflicts: Set<Size>
+
+    init(own: Set<Size> = [], others: Set<Size> = []) {
+        conflicts = own.isEmpty ? [] : others.subtracting(own)
+    }
+
+    static func forSession(target: String, attached: [WiredDevice]) throws -> Self {
+        guard attached.count > 1 else { return Self() }
+        let plugged = Set(attached.map { wiredUSBIdentity($0.serial) })
+        let profiles = DeviceProfiles()
+        var own = Set<Size>(), others = Set<Size>()
+        for device in try DeviceRegistry().list() where plugged.contains(device.usbID) {
+            let profile = try profiles.read(id:device.id, family:device.family)
+            let sizes = profile.orientations.values.map { Size($0.width,$0.height) }
+            if device.usbID == target { own.formUnion(sizes) }
+            else { others.formUnion(sizes) }
+        }
+        return Self(own:own,others:others)
+    }
+
+    func conflicts(width: Int, height: Int) -> Bool {
+        conflicts.contains(Size(width,height))
+    }
+}
+
+// A USB stall may end with several callbacks inside one preview tick. Retain
+// one predecessor for at most two 90 Hz ticks. Independent readers identify it by
+// sequence, so a slow reader cannot build a queue or consume another's frame.
+struct PreviewBurst {
+    static let displayBudget = 2 * PreviewClock.period
+    struct Frame {
+        let pixels: CVPixelBuffer
+        let sequence: UInt64
+        let capturedAt: TimeInterval
+    }
+    private var preceding: Frame?
+    private var watchingUntil = -Double.infinity
+
+    mutating func watch(through deadline: TimeInterval) {
+        watchingUntil = max(watchingUntil, deadline)
+    }
+
+    mutating func replacing(_ old: CVPixelBuffer?, sequence: UInt64, capturedAt: TimeInterval,
+                            with pixels: CVPixelBuffer, at now: TimeInterval) {
+        guard now <= watchingUntil, let old,
+              (0...Self.displayBudget).contains(now - capturedAt),
+              CVPixelBufferGetWidth(old) == CVPixelBufferGetWidth(pixels),
+              CVPixelBufferGetHeight(old) == CVPixelBufferGetHeight(pixels),
+              CVPixelBufferGetPixelFormatType(old) == CVPixelBufferGetPixelFormatType(pixels) else {
+            preceding = nil
+            return
+        }
+        preceding = Frame(pixels:old, sequence:sequence, capturedAt:capturedAt)
+    }
+
+    func next(after sent: UInt64, now: TimeInterval, displayRate: Bool = false) -> Frame? {
+        // Passive viewing can recover a fourth closely spaced callback.
+        // The direct-control subscriber always keeps the shorter latency limit.
+        let budget = displayRate ? Self.displayBudget : PreviewClock.period
+        guard let preceding, preceding.sequence == sent &+ 1,
+              (0...budget).contains(now - preceding.capturedAt) else { return nil }
+        return preceding
+    }
+}
+
+// Device sound is read only while a recording asks for it.
+private final class WiredAudioTap: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
+    private let sink: (CMSampleBuffer) -> Void
+    init(_ sink: @escaping (CMSampleBuffer) -> Void) { self.sink = sink }
+    func captureOutput(_ output: AVCaptureOutput, didOutput sample: CMSampleBuffer,
+                       from connection: AVCaptureConnection) { sink(sample) }
+}
+
+final class LiveScreen: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, RecordingSource {
+    private static let opening = NSLock()
     private let control = DispatchQueue(label: "local.ipaduse.capture.session")
-    private let frames = DispatchQueue(label: "local.ipaduse.capture.frames")
+    private let frames = DispatchQueue(label:"local.ipaduse.capture.frames", qos:.userInitiated)
     private let lock = NSCondition()
     private let logger = Logger(subsystem: "io.github.qianfengxy.ipad-iphone-use.capture", category: "守护进程")
     private var stopping = false
@@ -28,6 +114,9 @@ final class LiveScreen: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     private var lastIdleCloseUptime: TimeInterval?
     private var sessionRunning = false
     private var audioFacts: Object = [:]
+    private var audioSink: ((CMSampleBuffer) -> Void)?
+    private var audioTap: WiredAudioTap?
+    private let sound = DispatchQueue(label:"local.ipaduse.capture.sound")
     private var previousIPadSource: (usb: String, screen: String)?
     private var session: AVCaptureSession?
     private var device: AVCaptureDevice?
@@ -39,11 +128,16 @@ final class LiveScreen: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     private var presentUSBID: String?
     private var startedAt = 0.0
     private var currentOutput: AVCaptureVideoDataOutput?
+    private var frameCheck = WiredFrameCheck()
     private var latest: CVPixelBuffer?
+    private var burst = PreviewBurst()
+    private var burstSelections: UInt64 = 0
     private var frameTime = 0.0
     private var fingerprint: FrameFingerprint?
     private var stableSince = 0.0
     private var frameSequence: UInt64 = 0
+    private var droppedFrames: UInt64 = 0
+    private var mediaTime: Double?
     private var state = "starting"
     private var detail = "等待有线 iPad 画面。"
     private var observers: [NSObjectProtocol] = []
@@ -95,6 +189,43 @@ final class LiveScreen: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
                 scheduleIdleClose()
             }
         }
+    }
+
+    func setAudioSink(_ sink: ((CMSampleBuffer) -> Void)?) {
+        control.sync {
+            audioSink = sink
+            guard let session else { return }
+            if sink == nil {
+                // Stop listening without changing the running session. Reconfiguring it
+                // as a recording ends left the next session waiting for its first frame.
+                for case let output as AVCaptureAudioDataOutput in session.outputs {
+                    output.setSampleBufferDelegate(nil,queue:nil)
+                }
+                audioTap = nil
+            } else { attachAudio(to:session) }
+        }
+    }
+
+    // Runs on the control queue. The device sends its sound whenever the screen is
+    // open, so this only decides whether this Mac reads it.
+    private func attachAudio(to session: AVCaptureSession) {
+        guard let audioSink, AVCaptureDevice.authorizationStatus(for:.audio) == .authorized else { return }
+        let tap = WiredAudioTap(audioSink)
+        // An output left by an earlier recording in this session is used again.
+        if let output = session.outputs.first(where: { $0 is AVCaptureAudioDataOutput }) as? AVCaptureAudioDataOutput {
+            output.setSampleBufferDelegate(tap,queue:sound)
+            audioTap = tap
+            return
+        }
+        session.beginConfiguration()
+        for port in session.inputs.flatMap({ $0.ports }) where port.mediaType == .audio { port.isEnabled = true }
+        let output = AVCaptureAudioDataOutput()
+        if session.canAddOutput(output) {
+            output.setSampleBufferDelegate(tap,queue:sound)
+            session.addOutput(output)
+            audioTap = tap
+        }
+        session.commitConfiguration()
     }
 
     func beginDemand() {
@@ -176,8 +307,10 @@ final class LiveScreen: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     private func clear(_ code: String, _ message: String) {
         lock.lock()
         currentOutput = nil
+        mediaTime = nil
         lockHint = false
         latest = nil
+        burst = PreviewBurst()
         fingerprint = nil
         stableSince = 0
         wiredID = nil
@@ -194,6 +327,10 @@ final class LiveScreen: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             for case let output as AVCaptureVideoDataOutput in session.outputs {
                 output.setSampleBufferDelegate(nil, queue: nil)
             }
+            for case let output as AVCaptureAudioDataOutput in session.outputs {
+                output.setSampleBufferDelegate(nil, queue: nil)
+            }
+            audioTap = nil
             lock.withLock { sessionRunning = running; audioFacts = [:] }
         }
         session = nil
@@ -264,10 +401,16 @@ final class LiveScreen: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             guard !selected.isSuspended else {
                 throw CaptureFailure("有线\(label)屏幕采集已挂起，请确认设备已解锁。")
             }
+            // Serialize the actual session opens through the first frame. USB
+            // discovery, running sessions and their delegate queues stay independent.
+            let check = try WiredFrameCheck.forSession(target:wiredUSBIdentity(target.serial), attached:devices)
+            Self.opening.lock()
+            defer { Self.opening.unlock() }
             let newSession = AVCaptureSession()
             let output = AVCaptureVideoDataOutput()
             try configureWiredCapture(newSession, device: selected, output: output, delegate: self, queue: frames)
             let audio = family == "ipad" ? disableWiredAudioReception(newSession) : [:]
+            if audioSink != nil { attachAudio(to:newSession) }
             if family == "ipad" {
                 previousIPadSource = (wiredUSBIdentity(target.serial), wiredScreenIdentity(selected.uniqueID))
             }
@@ -280,6 +423,7 @@ final class LiveScreen: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
                 wiredName = selected.localizedName
                 wiredModel = selected.modelID == "iOS Device" ? nil : selected.modelID
                 selectedScreenTag = wiredSourceTag(normalizedID(selected.uniqueID))
+                frameCheck = check
                 currentOutput = output
                 audioFacts = audio
             }
@@ -293,7 +437,14 @@ final class LiveScreen: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
                 })
             }
             newSession.startRunning()
-            lock.withLock { sessionRunning = newSession.isRunning }
+            let running = newSession.isRunning
+            lock.lock()
+            sessionRunning = running
+            if devices.count > 1 && running {
+                let deadline = Date().addingTimeInterval(2)
+                while currentOutput === output && latest == nil && lock.wait(until:deadline) {}
+            }
+            lock.unlock()
         } catch {
             // Framework error descriptions can contain hardware identifiers. Publish only our
             // own diagnostic copy or the framework's error domain and integer code.
@@ -310,8 +461,30 @@ final class LiveScreen: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
                        from connection: AVCaptureConnection) {
         guard CMSampleBufferDataIsReady(sample), let pixels = CMSampleBufferGetImageBuffer(sample) else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        let first = onDemand && lock.withLock { currentOutput === output && latest == nil }
-        let initialLockHint = first ? lockedScreen(pixels) : nil
+        let pts = sample.presentationTimeStamp.seconds
+        let (active, first, check) = lock.withLock { (currentOutput === output, latest == nil, frameCheck) }
+        guard active else { return }
+        if check.conflicts(width:CVPixelBufferGetWidth(pixels), height:CVPixelBufferGetHeight(pixels)) {
+            let reason = "有线\(label)收到另一台已登记设备的画面尺寸，已停止使用该画面，正在重新连接。"
+            lock.withLock {
+                guard currentOutput === output else { return }
+                currentOutput = nil
+                latest = nil
+                burst = PreviewBurst()
+                fingerprint = nil
+                state = "capture_unavailable"
+                detail = reason
+                lock.broadcast()
+            }
+            control.async { [weak self] in
+                guard let self, self.session?.outputs.contains(where:{ $0 === output }) == true else { return }
+                self.logger.error("\(reason, privacy: .public)")
+                self.clear("capture_unavailable",reason)
+                self.nextAttempt = ProcessInfo.processInfo.systemUptime + 4
+            }
+            return
+        }
+        let initialLockHint = onDemand && first ? lockedScreen(pixels) : nil
         let signature = FrameFingerprint(pixels)
         let config = RuntimeSettings.shared.current
         lock.withLock {
@@ -329,12 +502,37 @@ final class LiveScreen: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
                 firstFrameMs = Int(((now - requestedAt) * 1000).rounded())
             }
             if let initialLockHint { lockHint = initialLockHint }
+            burst.replacing(latest, sequence:frameSequence, capturedAt:frameTime, with:pixels, at:now)
             latest = pixels
             frameSequence &+= 1
             frameTime = now
+            mediaTime = pts.isFinite ? pts : nil
             state = "ready"
             detail = "已收到有线\(label)视频帧。"
             lock.broadcast()
+        }
+    }
+
+    func captureOutput(_ output: AVCaptureOutput, didDrop sample: CMSampleBuffer,
+                       from connection: AVCaptureConnection) {
+        lock.withLock {
+            guard currentOutput === output else { return }
+            // Release the extra buffer immediately if the producer is under pressure.
+            burst = PreviewBurst()
+            droppedFrames &+= 1
+        }
+    }
+
+    // Sampling these counters never starts a session or requests an extra frame.
+    // A drop here means AVFoundation notified this output, not a gap on the wire.
+    var previewTiming: Object? {
+        lock.withLock {
+            guard sessionRunning, let latest, let presentUSBID, presentUSBID == wiredID else { return nil }
+            var timing: Object = ["sequence":frameSequence, "capturedAt":frameTime, "dropped":droppedFrames,
+                                  "pixelFormat":CVPixelBufferGetPixelFormatType(latest)]
+            timing["mediaTime"] = mediaTime
+            timing["burstSelections"] = burstSelections
+            return timing
         }
     }
 
@@ -364,7 +562,7 @@ final class LiveScreen: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         }
     }
 
-    private func current(stamped: Bool = false) -> (CVPixelBuffer?, Object) {
+    private func current(stamped: Bool = false, previewAfter: UInt64? = nil, displayRate: Bool = false) -> (CVPixelBuffer?, Object) {
         return lock.withLock {
             var info: Object = ["state": state, "message": detail]
             if onDemand {
@@ -379,17 +577,30 @@ final class LiveScreen: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
                 guard let presentUSBID, wiredID == presentUSBID else {
                     return (nil, ["state": "starting", "message": "USB 设备已更换，等待新画面。"])
                 }
-                guard ProcessInfo.processInfo.systemUptime - frameTime <= 20 else {
+                let now = ProcessInfo.processInfo.systemUptime
+                guard now - frameTime <= 20 else {
                     return (nil, ["state": "no_recent_frame", "message": "20 秒内没有新视频帧，请确认\(label)已解锁。"])
                 }
                 let w = CVPixelBufferGetWidth(latest), h = CVPixelBufferGetHeight(latest)
                 if lockHint { info["state"] = "locked"; info["message"] = "\(label)已锁定，需要用户解锁。" }
+                info["width"] = w
+                info["height"] = h
+                // A burst can arrive while the reader is still copying or
+                // writing this image, before it starts waiting for the next.
+                if previewAfter != nil && sessionRunning && !lockHint && state == "ready" {
+                    burst.watch(through:now + 1 / Double(PreviewClock.rates.lowerBound))
+                }
+                if let previewAfter, !lockHint, state == "ready", sessionRunning,
+                   let frame = burst.next(after:previewAfter, now:now, displayRate:displayRate) {
+                    burstSelections &+= 1
+                    info["sequence"] = frame.sequence
+                    info["capturedAt"] = frame.capturedAt
+                    return (frame.pixels, info)
+                }
                 if stamped {
                     info["sequence"] = frameSequence
                     info["capturedAt"] = frameTime
                 }
-                info["width"] = w
-                info["height"] = h
                 info["orientation"] = w >= h ? "landscape" : "portrait"
                 info["sourceTag"] = selectedScreenTag
                 info["frameAgeMs"] = Int((ProcessInfo.processInfo.systemUptime - frameTime) * 1000)
@@ -490,22 +701,57 @@ final class LiveScreen: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         return result
     }
 
+    func recordingFrame() throws -> (CVPixelBuffer, UInt64) {
+        let (pixels,info) = current(stamped:true)
+        guard let pixels, info["state"] as? String == "ready",
+              info["sessionRunning"] as? Bool == true, let sequence = info["sequence"] as? UInt64 else {
+            throw ServiceError("recording_source","屏幕已锁定或设备画面不可用。")
+        }
+        return (pixels,sequence)
+    }
+
+    // Only the preview sender waits. Capture already broadcasts on every new
+    // sequence. Recheck under the same lock so an early arrival isn't missed.
+    func waitForPreviewFrame(after sequence: UInt64, within window: ClosedRange<TimeInterval>, clock: PreviewClock) {
+        lock.lock()
+        burst.watch(through:window.upperBound)
+        while state == "ready", sessionRunning, frameSequence == sequence {
+            let remaining = window.upperBound - ProcessInfo.processInfo.systemUptime
+            guard remaining > 0 else { break }
+            _ = lock.wait(until:Date(timeIntervalSinceNow:remaining))
+        }
+        let fresh = state == "ready" && sessionRunning && frameSequence != sequence
+        lock.unlock()
+        // Keep the capture callback free to publish during the rate limit.
+        if fresh { clock.wait(until:window.lowerBound) }
+    }
+
     // This read never starts acquisition, enumerates USB, waits for a frame or touches the idle deadline.
-    func previewSample(after sequence: UInt64?) throws -> Object {
-        let (pixels, info) = current(stamped: true)
+    func previewSample(after sequence: UInt64?, native: Bool, interactive: Bool, displayRate: Bool, storage: inout Data) throws -> (Object, PreviewPixels?) {
+        let (pixels, info) = current(stamped:true, previewAfter:interactive && native ? sequence : nil, displayRate:displayRate)
         var sample = info.filter { ["state","message","sessionRunning","sequence","capturedAt","width","height"].contains($0.key) }
         guard let pixels, info["sessionRunning"] as? Bool == true,
-              let current = info["sequence"] as? UInt64, current != sequence else { return sample }
+              let current = info["sequence"] as? UInt64, current != sequence else { return (sample,nil) }
+        if native, let frame = PreviewPixels(bgra:pixels,storage:&storage) {
+            return (sample,frame)
+        }
         var image: CGImage?
         guard VTCreateCGImageFromCVPixelBuffer(pixels, options: nil, imageOut: &image) == noErr, let image else {
             throw ServiceError("image_error", "无法读取当前预览帧。")
         }
+        if native {
+            guard let frame = PreviewPixels(copying:image) else {
+                throw ServiceError("image_error", "无法读取原分辨率预览帧。")
+            }
+            return (sample,frame)
+        }
+        // Existing JSON-only subscribers expect the compact JPEG inside the line.
         let scale = min(1, 960 / Double(max(image.width, image.height)))
-        sample.merge(try encoded(image, format: "jpeg", scale: scale)) { _, new in new }
-        return sample
+        sample.merge(try encoded(image, format:"jpeg", scale:scale, jpegQuality:0.7)) { _, new in new }
+        return (sample,nil)
     }
 
-    private func encoded(_ source: CGImage, format: String, scale: Double) throws -> Object {
+    private func encoded(_ source: CGImage, format: String, scale: Double, jpegQuality: Double = 0.95) throws -> Object {
         var image = source
         if scale != 1 {
             let w = max(1, Int((Double(source.width) * scale).rounded()))
@@ -515,7 +761,7 @@ final class LiveScreen: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
                                       bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
                 throw ServiceError("image_error", "无法分配缩放图像。")
             }
-            ctx.interpolationQuality = .medium
+            ctx.interpolationQuality = .high
             ctx.draw(source, in: CGRect(x: 0, y: 0, width: w, height: h))
             guard let resized = ctx.makeImage() else { throw ServiceError("image_error", "图像缩放失败。") }
             image = resized
@@ -526,7 +772,7 @@ final class LiveScreen: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         guard let dest = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil) else {
             throw ServiceError("image_error", "无法创建图像编码器。")
         }
-        let options = isPNG ? nil : [kCGImageDestinationLossyCompressionQuality: 0.7] as CFDictionary
+        let options = isPNG ? nil : [kCGImageDestinationLossyCompressionQuality: jpegQuality] as CFDictionary
         CGImageDestinationAddImage(dest, image, options)
         guard CGImageDestinationFinalize(dest) else { throw ServiceError("image_error", "图像编码失败。") }
         return ["imageWidth": image.width, "imageHeight": image.height, "mimeType": isPNG ? "image/png" : "image/jpeg",

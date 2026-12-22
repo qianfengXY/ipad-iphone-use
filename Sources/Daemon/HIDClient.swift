@@ -193,7 +193,7 @@ final class HIDClient: InputBackend {
     }
 
     private func call(_ op: String, _ args: Object, endpoint: String, timeout: Int) throws -> Object {
-        let offline = ServiceError("input_unavailable", "蓝牙输入进程未就绪。请用 ipaduse start 启动已绑定的 iPad。")
+        let offline = ServiceError("input_unavailable", "蓝牙输入进程未就绪。请用 deviceuse start 启动已绑定的 iPad。")
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { throw offline }
         defer { close(fd) }

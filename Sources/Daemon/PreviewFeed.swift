@@ -3,6 +3,9 @@ import Foundation
 
 // This lock is independent of the device operation gate, including during long batches.
 final class PreviewFeed {
+    private static let interactiveRates = PreviewClock.rates
+    private static let normalRates = 12...12
+    private static let interactiveBuffer: Int32 = 256 * 1024
     private let lock = NSLock()
     private var host: InputHost? = .ipad
     private var screen: LiveScreen?
@@ -10,11 +13,20 @@ final class PreviewFeed {
     private var action: Object?
     private var selectedID: String?
     var devicesForPreview: (() throws -> Object)?
+    var activityForPreview: (() -> Object)?
     var sourceForPreview: ((String) throws -> (id: String, name: String, family: InputHost, screen: LiveScreen))?
     private var viewers = ["activity": 0, "live": 0]
+    private var liveImages: UInt64 = 0
+    private var lastSentAt = 0.0
 
     var status: Object {
-        lock.withLock { ["version": 1, "activeHost": host?.rawValue ?? "switching", "viewers": viewers] }
+        let (source, snapshot) = lock.withLock { () -> (LiveScreen?, Object) in
+            (screen, ["version":1, "activeHost":host?.rawValue ?? "switching", "viewers":viewers,
+                      "liveImages":liveImages, "lastSentAt":lastSentAt])
+        }
+        var result = snapshot
+        result["capture"] = source?.previewTiming
+        return result
     }
 
     init(ipad: LiveScreen) { screen = ipad }
@@ -55,21 +67,66 @@ final class PreviewFeed {
         lock.withLock { if host == sender && selectedID == deviceID { action = event } }
     }
 
+    static func write(_ packet: Object, pixels: PreviewPixels?, to fd: Int32) -> Bool {
+        guard let pixels else { return LocalServer.write(packet,to:fd) }
+        var header = packet
+        header["bgraBytes"] = pixels.bytes.count
+        header["iccProfile"] = pixels.profile?.base64EncodedString()
+        return LocalServer.write(header,to:fd) && LocalServer.write(pixels.bytes,to:fd)
+    }
+
+    // Explicit live viewing can follow touch input on the device itself. Automatic
+    // direct viewing still follows the actual turn, never a past activity label.
+    static func frameRates(native: Bool, mode: String, host: InputHost?, id: String?, activity: Object?,
+                           displayRate: Bool = false) -> ClosedRange<Int> {
+        guard native, mode == "live", host == .ipad || host == .iphone, let id,
+              activity?["paused"] as? Bool == false else { return normalRates }
+        if displayRate { return interactiveRates }
+        guard let clients = activity?["clients"] as? Object, let row = clients[id] as? Object,
+              row["direct"] as? Bool == true, let phase = row["phase"] as? String,
+              phase == "running" || phase == "reserved" else { return normalRates }
+        return interactiveRates
+    }
+
+    static func nextInteractiveSample(after start: TimeInterval, sentImage: Bool,
+                                      scheduled: TimeInterval? = nil) -> ClosedRange<TimeInterval> {
+        // Keep the 90 Hz clock anchored through small timer overruns. A slow
+        // source or blocked writer starts a fresh period, with no catch-up burst.
+        let anchor = scheduled.flatMap { (0...0.0015).contains(start - $0) ? $0 : nil } ?? start
+        let earliest = sentImage ? anchor + PreviewClock.period : start
+        return earliest...(start + 1 / Double(interactiveRates.lowerBound))
+    }
+
     func stream(to fd: Int32, args: Object) throws {
         let pin = args["device"] as? String
+        let native = args["format"] as? String == PreviewPixels.format
+        let displayRate = args["cadence"] as? String == "display"
         guard let mode = args["mode"] as? String, ["activity", "live"].contains(mode),
-              Set(args.keys).isSubset(of:["mode","device"]), args["device"] == nil || pin?.isEmpty == false else {
+              Set(args.keys).isSubset(of:["mode","device","format","cadence"]), args["format"] == nil || native,
+              args["cadence"] == nil || (displayRate && native && mode == "live"),
+              args["device"] == nil || pin?.isEmpty == false else {
             throw ServiceError("preview_mode", "预览模式需为 activity 或 live。")
         }
         lock.withLock { viewers[mode, default: 0] += 1 }
         defer { lock.withLock { viewers[mode, default: 0] -= 1 } }
         var timeout = timeval(tv_sec: 1, tv_usec: 0)
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        // A full iPad image is ~16 MB. A modest send buffer avoids thousands
+        // of wakeups per frame without queueing even a single complete image.
+        var originalBuffer: Int32 = 0
+        var length = socklen_t(MemoryLayout<Int32>.size)
+        let canTune = native && mode == "live" &&
+            getsockopt(fd,SOL_SOCKET,SO_SNDBUF,&originalBuffer,&length) == 0 &&
+            originalBuffer > 0 && originalBuffer < Self.interactiveBuffer
+        var boosted = false
         var peer = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
         var held: LiveScreen?
         defer { held?.endDemand() }
         var lastEpoch = ""
         var sequence: UInt64?
+        var storage = Data()
+        var scheduled: TimeInterval?
+        lazy var clock = PreviewClock()
         var menuRows: [Object] = []
         var refreshAt = 0.0
         var pinned: (id: String, name: String, family: InputHost, screen: LiveScreen)?
@@ -106,17 +163,31 @@ final class PreviewFeed {
                 }
                 lastEpoch = version
                 sequence = nil
+                storage = Data()
+                scheduled = nil
             }
             var packet: Object
-            do { packet = try source?.previewSample(after: sequence) ?? ["state":"switching"] }
+            var pixels: PreviewPixels?
+            // Rate and frame selection must use the same lease snapshot.
+            let activity = activityForPreview?()
+            let rates = Self.frameRates(native:native,mode:mode,host:target,id:id,activity:activity,displayRate:displayRate)
+            let interactive = rates == Self.interactiveRates
+            let sampledAt = ProcessInfo.processInfo.systemUptime
+            do {
+                (packet,pixels) = try source?.previewSample(after:sequence,native:native,interactive:interactive,
+                                                           displayRate:displayRate,storage:&storage) ?? (["state":"switching"],nil)
+            }
             catch { packet = ["state":"image_error", "message":error.localizedDescription] }
+            if packet["sessionRunning"] as? Bool != true { storage = Data() }
             packet["activeHost"] = target?.rawValue ?? "switching"
             packet["epoch"] = version
+            packet["activity"] = activity
+            let clients = activity?["clients"] as? Object
             if let id {
                 packet["deviceID"] = id
                 if let row = menuRows.first(where:{ $0["id"] as? String == id }) {
                     packet["name"] = row["name"]
-                    packet["owner"] = row["owner"]
+                    if let client = clients?[id] as? Object, client["phase"] as? String != "checking" { packet["owner"] = client["name"] }
                 } else { packet["name"] = pinned?.name }
             }
             if refresh { packet["devices"] = menuRows }
@@ -129,13 +200,36 @@ final class PreviewFeed {
                 }
                 return true
             }
+            if canTune && boosted != interactive {
+                var size = interactive ? Self.interactiveBuffer : originalBuffer
+                // Optional tuning. A system limit must not interrupt the stream.
+                if setsockopt(fd,SOL_SOCKET,SO_SNDBUF,&size,length) == 0 { boosted = interactive }
+            }
             if valid {
-                if packet["data"] != nil { sequence = packet["sequence"] as? UInt64 }
-                guard LocalServer.write(packet, to: fd) else { return }
+                if pixels != nil || packet["data"] != nil { sequence = packet["sequence"] as? UInt64 }
+                guard Self.write(packet,pixels:pixels,to:fd) else { return }
+                // Count actual complete native images across live subscriptions, excluding heartbeats.
+                if mode == "live", pixels != nil {
+                    lock.withLock {
+                        liveImages &+= 1
+                        lastSentAt = ProcessInfo.processInfo.systemUptime
+                    }
+                }
+            }
+            // Pace image reads, including the time spent copying and writing. A
+            // status-only tick must not delay the next genuine frame by another slot.
+            var timeoutMs: Int32 = 0
+            if interactive, valid, let source, let sequence, packet["state"] as? String == "ready" {
+                let window = Self.nextInteractiveSample(after:sampledAt, sentImage:pixels != nil, scheduled:scheduled)
+                scheduled = pixels == nil ? nil : window.lowerBound
+                source.waitForPreviewFrame(after:sequence, within:window, clock:clock)
+            } else {
+                scheduled = nil
+                let remaining = 1 / Double(rates.lowerBound) - (ProcessInfo.processInfo.systemUptime - start)
+                timeoutMs = Int32(max(0, remaining * 1000).rounded(.up))
             }
             // Readability after the subscription means EOF or an unexpected second request, both end the lease.
-            let remaining = 1.0 / 12 - (ProcessInfo.processInfo.systemUptime - start)
-            let rc = poll(&peer, 1, Int32(max(0, remaining * 1000).rounded(.up)))
+            let rc = poll(&peer, 1, timeoutMs)
             if rc > 0 || (rc < 0 && errno != EINTR) { return }
         }
     }

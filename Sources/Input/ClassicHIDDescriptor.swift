@@ -36,6 +36,10 @@ enum ClassicHIDDescriptor {
 }
 
 extension ClassicHIDDescriptor {
+    static func canWriteHome(publishedBytes: Int?) -> Bool {
+        inputBytes[5] == 1 && publishedBytes == active.count
+    }
+
     static func canWriteWheel(publishedBytes: Int?) -> Bool {
         inputBytes[4] == 2 && publishedBytes == active.count
     }

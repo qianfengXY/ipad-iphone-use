@@ -58,9 +58,21 @@ final class RecoveryCheck {
               direct["managedRecovery"] as? Bool == true, let instance = direct["instanceID"] as? String,
               direct["connected"] as? Bool == true || listener["connected"] as? Bool == true else { return false }
         let listing = try cmd("list_devices")
-        guard let devices = listing["devices"] as? [[String:Any]], devices.allSatisfy({ !($0["owner"] is String) }),
+        guard let devices = listing["devices"] as? [[String:Any]], devices.allSatisfy({ !($0["owner"] is String) && $0["checkingInput"] as? Bool != true }),
               let target = devices.first(where:{ $0["active"] as? Bool == true && $0["wired"] as? Bool == true && $0["family"] as? String == "ipad" }),
               let device = target["id"] as? String else { return false }
+        // Waiting for an initial USB frame must not reserve the input slot or erase a real
+        // client's last action. Only take a short, non-queuing turn once the screen is ready.
+        guard try cmd("recording_status")["recording"] as? Bool == false else { return false }
+        func firstFrame() throws -> [String:Any] {
+            let enabled = setScreenDiscovery(true) == 0
+            defer { if enabled { _ = setScreenDiscovery(false) } }
+            return try cmd("device_tool",["device":device,"tool":"screenshot","arguments":["region":[0,0,1,1]]])
+        }
+        let geometry = try firstFrame()
+        guard let w = geometry["width"] as? Int, let h = geometry["height"] as? Int, w > 0, h > 0,
+              let source = geometry["sourceTag"] as? String,
+              try cmd("recording_status")["recording"] as? Bool == false else { return false }
         var envelope: [String:Any] = ["device":device,"clientID":UUID().uuidString,"clientName":"输入恢复检查"]
         let lease = try cmd("begin_device_operation",envelope.merging(["onlyIfActive":true]) { _,new in new })
         guard let token = lease["operationID"] as? String else { return false }
@@ -81,9 +93,9 @@ final class RecoveryCheck {
             return info
         }
         let initial = try input()
-        let geometry = try tool("screenshot",["region":[0,0,1,1]])
-        guard let w = geometry["width"] as? Int, let h = geometry["height"] as? Int, w > 0, h > 0,
-              let source = geometry["sourceTag"] as? String else { return false }
+        let currentGeometry = try tool("screenshot",["region":[0,0,1,1]])
+        guard currentGeometry["sourceTag"] as? String == source,
+              currentGeometry["width"] as? Int == w, currentGeometry["height"] as? Int == h else { return false }
         let work = installation.run.appendingPathComponent("verify-" + identity.uuidString,isDirectory:true)
         try FileManager.default.createDirectory(at:work,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
         defer { try? FileManager.default.removeItem(at:work) }

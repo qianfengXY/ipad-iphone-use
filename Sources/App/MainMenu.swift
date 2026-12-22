@@ -14,6 +14,8 @@ import ServiceManagement
     private var retrySetupUntil = 0.0
     private var portable: Bool { Bundle.main.url(forResource:"python313",withExtension:"zip") != nil }
     private var preview: PreviewWindow?
+    private let recordings = RecordingMenu()
+    private lazy var macControl = MacControlMenu(support:install.support)
     private var central: CBCentralManager?
     private var cameraRequestPending = false
     private var refreshPending = false
@@ -22,10 +24,11 @@ import ServiceManagement
     private var draining = false
     private var rows: [[String:Any]] = []
     private var connected: Bool?
+    private var activity: PreviewActivity?
     private var note: String?
     private var menuOpened = false
     private var menuTimer: Timer?
-    private var statusItems: [NSMenuItem] = []
+    private var statusRows = DeviceStatusRows()
     private var pauseItem: NSMenuItem?
 
     init(installation: AppInstallation) {
@@ -48,6 +51,14 @@ import ServiceManagement
                 return
             }
         }
+        if install.isolated {
+            do {
+                try install.activate()
+                startServices()
+            } catch { note = error.localizedDescription }
+            render()
+            return
+        }
         if install.activated {
             if permissionsReady { startServices() }
             else { note = "设备权限尚未就绪" }
@@ -68,11 +79,13 @@ import ServiceManagement
             note = nil
             if preview == nil {
                 preview = PreviewWindow(path:"ipadused.sock")
+                preview?.onShow = { [weak self] in self?.refresh() }
                 preview?.pairingGuide = { [weak self] in
                     guard let self, self.workers.running else { return false }
                     return PairingGuide.begin(installation:self.install)
                 }
             }
+            recordings.monitor(status:item,preview:preview)
             refresh()
             if wantsPreview { showPreview() }
         } catch { note = error.localizedDescription }
@@ -167,11 +180,18 @@ import ServiceManagement
     func applicationWillTerminate(_ notification: Notification) {
         menuTimer?.invalidate()
         preview?.stop()
+        recordings.shutdown()
         workers.stop()
     }
     @objc private func addDevice() {
         connectOnReady = false
         preview?.addDevice()
+    }
+    @objc private func toggleDirect() {
+        guard workers.running, let preview else { return }
+        let on = !preview.directEnabled
+        if on { showPreview() }
+        preview.setDirect(on)
     }
     @objc private func showPreview() {
         wantsPreview = true
@@ -191,22 +211,22 @@ import ServiceManagement
             titles.append("当前设备 · " + name)
             titles.append(usb + " · " + hid)
         } else { titles.append(note ?? workers.message) }
+        // Use the preview's current activity on first open, before the menu query completes.
+        let latest = preview?.activity ?? activity
         for row in rows {
-            titles.append((row["name"] as? String ?? "设备") + " · " + (row["owner"] as? String ?? "空闲"))
+            let client = (row["id"] as? String).flatMap { latest?.displayClient(for:$0) }
+            let state = client?.modeTitle ?? (latest == nil ? row["owner"] as? String : nil) ?? "空闲"
+            titles.append((row["name"] as? String ?? "设备") + " · " + state)
         }
         return titles
     }
 
     private var pauseTitle: String { draining ? "正在暂停…" : (paused ? "恢复控制" : "暂停控制") }
 
-    // Keep the tracked items and their submenus intact until the next opening.
+    // Leave the actions and submenus intact while tracking.
     private func updateVisibleStatus() {
         guard menuOpened, menu.highlightedItem?.submenu == nil else { return }
-        let titles = statusTitles
-        for (index, item) in statusItems.enumerated() {
-            let title = titles.indices.contains(index) ? titles[index] : "—"
-            if item.title != title { item.title = title }
-        }
+        statusRows.update(statusTitles,in:menu)
         if let pauseItem {
             if pauseItem.title != pauseTitle { pauseItem.title = pauseTitle }
             let enabled = !draining
@@ -225,27 +245,33 @@ import ServiceManagement
         guard !menuOpened else { return }
         menu.removeAllItems()
         menu.autoenablesItems = false
-        statusItems = statusTitles.map { title in
-            let item = menu.addItem(withTitle:title,action:nil,keyEquivalent:"")
-            item.isEnabled = false
-            return item
-        }
+        statusRows = DeviceStatusRows()
+        statusRows.update(statusTitles,in:menu)
         pauseItem = nil
         if workers.running {
             menu.addItem(.separator())
-            action("添加设备…",#selector(addDevice))
-            action("打开预览",#selector(showPreview))
+            let mac = menu.addItem(withTitle:"Mac 控制",action:nil,keyEquivalent:"")
+            mac.image = NSImage(systemSymbolName:"desktopcomputer",accessibilityDescription:nil)
+            mac.submenu = macControl.makeMenu()
+            mac.isEnabled = true
+            if !install.isolated { action("添加设备…",#selector(addDevice)) }
+            // Direct control is switched on the console's own toolbar.
+            action("控制台",#selector(showPreview))
             if let preview {
                 let devices = menu.addItem(withTitle:"设备",action:nil,keyEquivalent:"")
                 devices.submenu = preview.makeDeviceMenu()
                 devices.isEnabled = true
             }
+            let recording = menu.addItem(withTitle:recordings.title,action:nil,keyEquivalent:"")
+            recording.image = NSImage(systemSymbolName:"record.circle",accessibilityDescription:nil)
+            recording.submenu = recordings.menu(devices:rows.filter { $0["family"] as? String != "mac" })
+            recording.isEnabled = true
             pauseItem = action(pauseTitle,#selector(togglePause),enabled:!draining)
         } else {
             action("启用设备服务…",#selector(enable),enabled:central == nil && !cameraRequestPending)
         }
         menu.addItem(.separator())
-        if portable {
+        if portable && !install.isolated {
             let setup = menu.addItem(withTitle:"接入 AI 客户端",action:nil,keyEquivalent:"")
             setup.submenu = clients.makeMenu()
             setup.isEnabled = true
@@ -276,6 +302,9 @@ import ServiceManagement
                 let ctl = try PreviewStream.command("control_state",args:[:],path:"ipadused.sock",timeoutSeconds:2)
                 let result = try PreviewStream.command("list_devices",args:[:],path:"ipadused.sock",timeoutSeconds:4)
                 let rows = result["devices"] as? [[String:Any]] ?? []
+                let live = (try? PreviewStream.command("control_activity",args:[:],path:"ipadused.sock",timeoutSeconds:2))
+                    .flatMap { try? JSONSerialization.data(withJSONObject:$0) }
+                    .flatMap { try? JSONDecoder().decode(PreviewActivity.self,from:$0) }
                 var connected: Bool?
                 if let active = rows.first(where:{ $0["active"] as? Bool == true && $0["wired"] as? Bool == true }), let id = active["id"] as? String {
                     let result = try? PreviewStream.command("device_tool",args:["device":id,"tool":"status","arguments":[:]],path:"ipadused.sock",timeoutSeconds:2)
@@ -285,13 +314,15 @@ import ServiceManagement
                 DispatchQueue.main.async {
                     self.refreshPending = false
                     self.rows = rows
+                    self.activity = live
                     self.connected = writable
                     self.paused = ctl["paused"] as? Bool == true
                     self.draining = ctl["draining"] as? Bool == true
-                    self.preview?.setDevicesFromMenu(rows)
+                    let mobile = rows.filter { $0["family"] as? String != "mac" }
+                    self.preview?.setDevicesFromMenu(mobile)
                     if self.connectOnReady {
                         self.connectOnReady = false
-                        if rows.isEmpty { self.preview?.addDevice() }
+                        if mobile.isEmpty { self.preview?.addDevice() }
                         else { self.showPreview() }
                     }
                     self.note = nil
@@ -301,6 +332,7 @@ import ServiceManagement
                 DispatchQueue.main.async {
                     self.refreshPending = false
                     self.connected = nil
+                    self.activity = nil
                     self.rows = []
                     self.note = "等待设备服务"
                     if self.connectOnReady {

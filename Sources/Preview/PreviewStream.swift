@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import ImageIO
+import Metal
 
 struct PreviewAction: Decodable {
     let type: String
@@ -9,15 +10,53 @@ struct PreviewAction: Decodable {
     let path: [[Int]]?
 }
 
+struct PreviewClient: Decodable, Equatable {
+    let name, phase: String
+    var direct: Bool { name.hasPrefix(ControlClient.directPrefix) }
+    var mode: String { direct ? "直接操作" : "工具调用" }
+    var displayName: String {
+        guard direct else { return ControlClient.display(name) }
+        let source = name.dropFirst(ControlClient.directPrefix.count).trimmingCharacters(in:CharacterSet(charactersIn:" ·"))
+        return source.isEmpty ? "预览窗口" : source
+    }
+    var modeTitle: String { phase == "checking" ? status : mode + " · " + title }
+    var status: String {
+        switch phase {
+        case "checking": return "输入自检中"
+        case "running": return "操作中"
+        case "queued": return "排队中"
+        case "reserved", "waiting": return "等待下一步"
+        case "recent": return "刚刚操作"
+        default: return "已占用"
+        }
+    }
+    var title: String { phase == "checking" ? status : displayName + " · " + status }
+}
+
+struct PreviewActivity: Decodable, Equatable {
+    let clients: [String:PreviewClient]
+    let paused, draining: Bool
+    let waiting: [String:String]?
+
+    // The feed keeps real leases separate, so this label never becomes a device owner.
+    func displayClient(for id: String) -> PreviewClient? {
+        let live = clients[id]
+        guard !paused, live == nil || live?.phase == "recent", let name = waiting?[id] else { return live }
+        return PreviewClient(name:name,phase:"waiting")
+    }
+}
+
 struct PreviewDevice: Decodable, Equatable {
     let id, name: String
     let type: String?
     let owner: String?
+    let wired, paired, calibrated, active, isDefault: Bool?
 }
 
 struct PreviewPacket: Decodable {
     let deviceID, name, owner: String?
     var devices: [PreviewDevice]?
+    let activity: PreviewActivity?
     let activeHost, epoch, state: String
     let message: String?
     let sessionRunning: Bool?
@@ -26,11 +65,52 @@ struct PreviewPacket: Decodable {
     let capturedAt: Double?
     let action: PreviewAction?
     let data: Data?
+    var bgraBytes: Int?
+    var iccProfile: Data?
 }
 
 struct PreviewUpdate {
     var packet: PreviewPacket
     var image: CGImage?
+    var storage: PreviewStorage?
+}
+
+// Share the tightly packed socket payload with both Core Graphics and Metal.
+// Keep a small free list per subscription. Retained images and GPU commands
+// own their leases independently of the next read, including during rotation.
+final class PreviewStorage: @unchecked Sendable {
+    final class Pool {
+        private let device = MTLCreateSystemDefaultDevice()
+        private let lock = NSLock()
+        private var free: [MTLBuffer] = []
+        private var size = 0
+
+        func take(_ count: Int) -> PreviewStorage? {
+            let cached = lock.withLock { () -> MTLBuffer? in
+                if count != size { free.removeAll(); size = count }
+                return free.popLast()
+            }
+            guard let buffer = cached ?? device?.makeBuffer(length:count,options:.storageModeShared) else { return nil }
+            return PreviewStorage(buffer,self)
+        }
+
+        fileprivate func recycle(_ buffer: MTLBuffer) {
+            lock.withLock {
+                if buffer.length == size && free.count < 2 { free.append(buffer) }
+            }
+        }
+    }
+
+    let buffer: MTLBuffer
+    private weak var pool: Pool?
+    private init(_ buffer: MTLBuffer, _ pool: Pool) { self.buffer = buffer; self.pool = pool }
+    deinit { pool?.recycle(buffer) }
+
+    func bytes() -> Data {
+        Data(bytesNoCopy:buffer.contents(),count:buffer.length,deallocator:.custom { [self] _,_ in
+            withExtendedLifetime(self) {}
+        })
+    }
 }
 
 // Owns one read-only subscription. Shutting down the socket wakes a blocked read on mode change or window close.
@@ -48,13 +128,23 @@ final class PreviewStream {
         retry.signal()
     }
 
-    func start(path: String, continuous: Bool, device: String? = nil, update: @escaping (PreviewUpdate) -> Void, offline: @escaping (String) -> Void) {
+    func start(path: String, continuous: Bool, device: String? = nil, displayRate: Bool = false,
+               update: @escaping (PreviewUpdate) -> Void, offline: @escaping (String) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
+            var native = true
+            var requestRate = continuous && displayRate
             while !self.lock.withLock({ self.cancelled }) {
-                let reason = self.read(path: path, continuous: continuous, device: device, update: update)
+                guard let reason = self.read(path:path, continuous:continuous, device:device, native:native,
+                                             displayRate:requestRate, update:update) else {
+                    // Try plain BGRA before falling back to legacy JPEG.
+                    if requestRate { requestRate = false } else { native = false }
+                    continue
+                }
                 if self.lock.withLock({ self.cancelled }) { break }
                 offline(reason)
                 _ = self.retry.wait(timeout: .now() + 1)
+                native = true
+                requestRate = continuous && displayRate
             }
         }
     }
@@ -99,8 +189,8 @@ final class PreviewStream {
     static func startRegisteredInput() throws {
         let root = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let worker = Process()
-        let embedded = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/ipaduse")
-        worker.executableURL = FileManager.default.isExecutableFile(atPath:embedded.path) ? embedded : root.appendingPathComponent("ipaduse")
+        let embedded = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/deviceuse")
+        worker.executableURL = FileManager.default.isExecutableFile(atPath:embedded.path) ? embedded : root.appendingPathComponent("deviceuse")
         worker.arguments = ["start","--wait-input"]
         worker.standardInput = FileHandle.nullDevice
         worker.standardOutput = FileHandle.nullDevice
@@ -109,7 +199,7 @@ final class PreviewStream {
         worker.waitUntilExit()
         if worker.terminationStatus != 0 {
             throw NSError(domain:"iPadUsePreview", code:2,
-                          userInfo:[NSLocalizedDescriptionKey:"输入服务启动失败。可在终端运行 ipaduse start --wait-input 查看详情。"])
+                          userInfo:[NSLocalizedDescriptionKey:"输入服务启动失败。可在终端运行 deviceuse start --wait-input 查看详情。"])
         }
     }
 
@@ -131,14 +221,19 @@ final class PreviewStream {
                 line.append(contentsOf:slice[..<end])
                 let row = try JSONSerialization.jsonObject(with:line) as? [String:Any]
                 if row?["ok"] as? Bool == true, let result = row?["result"] as? [String:Any] { return result }
-                throw failed((row?["error"] as? [String:Any])?["message"] as? String ?? "守护进程未能完成请求。")
+                let error = row?["error"] as? [String:Any]
+                throw NSError(domain:"iPadUsePreview",code:1,userInfo:[
+                    NSLocalizedDescriptionKey:error?["message"] as? String ?? "守护进程未能完成请求。",
+                    "serviceCode":error?["code"] as? String ?? ""
+                ])
             }
             line.append(contentsOf:slice)
         }
         throw failed("未收到完整的守护进程响应。")
     }
 
-    private func read(path: String, continuous: Bool, device: String?, update: (PreviewUpdate) -> Void) -> String {
+    private func read(path: String, continuous: Bool, device: String?, native: Bool, displayRate: Bool,
+                      update: (PreviewUpdate) -> Void) -> String? {
         let unavailable = "守护进程未连接，正在重试"
         let socketFD = socket(AF_UNIX, SOCK_STREAM, 0)
         guard socketFD >= 0 else { return unavailable }
@@ -147,8 +242,16 @@ final class PreviewStream {
         guard Self.connect(socketFD, path: path) else { return unavailable }
         var fields = ["mode":continuous ? "live" : "activity"]
         fields["device"] = device
+        if native { fields["format"] = PreviewPixels.format }
+        if displayRate { fields["cadence"] = "display" }
         guard Self.send(["op":"preview_stream", "args":fields], fd:socketFD) else { return unavailable }
+        return Self.receive(from:socketFD, native:native, pooled:continuous && native, update:update)
+    }
+
+    static func receive(from socketFD: Int32, native: Bool, pooled: Bool = false, update: (PreviewUpdate) -> Void) -> String? {
+        let unavailable = "守护进程未连接，正在重试"
         let decoder = JSONDecoder()
+        lazy var pool = PreviewStorage.Pool()
         var line = Data()
         var buffer = [UInt8](repeating: 0, count: 32768)
         while true {
@@ -162,16 +265,50 @@ final class PreviewStream {
                 guard line.count <= 4 * 1024 * 1024 else { return "预览响应过大" }
                 if end == slice.endIndex { break }
                 guard let packet = try? decoder.decode(PreviewPacket.self, from: line) else {
+                    if native, let reply = try? JSONSerialization.jsonObject(with:line) as? [String:Any],
+                       (reply["error"] as? [String:Any])?["code"] as? String == "preview_mode" { return nil }
                     return "守护进程未提供预览流，请更新取帧服务"
                 }
-                let image = packet.data.flatMap {
-                    CGImageSourceCreateWithData($0 as CFData, nil).flatMap {
-                        CGImageSourceCreateImageAtIndex($0, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
-                    }
-                }
-                update(PreviewUpdate(packet: packet, image: image))
                 line.removeAll(keepingCapacity: true)
                 slice = slice[(end + 1)...]
+                let image: CGImage?
+                var storage: PreviewStorage?
+                if let count = packet.bgraBytes {
+                    guard native, packet.data == nil, let w = packet.width, let h = packet.height,
+                          PreviewPixels.byteCount(width:w, height:h) == count else { return "预览帧大小无效" }
+                    // The header read can also contain pixels or the next packet.
+                    // Stop at the exact frame boundary, even if a pixel contains LF.
+                    let prefix = min(slice.count,count)
+                    if pooled && (packet.activeHost == "ipad" || packet.activeHost == "iphone") {
+                        storage = pool.take(count)
+                    }
+                    var pixels = storage?.bytes() ?? Data(count:count)
+                    let complete = pixels.withUnsafeMutableBytes { raw -> Bool in
+                        guard let base = raw.baseAddress else { return false }
+                        if let lease = storage, base != lease.buffer.contents() { storage = nil }
+                        raw.copyBytes(from:slice.prefix(prefix))
+                        var offset = prefix
+                        while offset < count {
+                            let n = Darwin.read(socketFD,base.advanced(by:offset),count-offset)
+                            if n < 0 && errno == EINTR { continue }
+                            guard n > 0 else { return false }
+                            offset += n
+                        }
+                        return true
+                    }
+                    guard complete else { return unavailable }
+                    slice = slice.dropFirst(prefix)
+                    guard let decoded = PreviewPixels.image(width:w,height:h,bytes:pixels,profile:packet.iccProfile)
+                    else { return "无法显示原分辨率预览帧" }
+                    image = decoded
+                } else {
+                    image = packet.data.flatMap {
+                        CGImageSourceCreateWithData($0 as CFData, nil).flatMap {
+                            CGImageSourceCreateImageAtIndex($0, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+                        }
+                    }
+                }
+                update(PreviewUpdate(packet: packet, image: image, storage:storage))
             }
         }
     }

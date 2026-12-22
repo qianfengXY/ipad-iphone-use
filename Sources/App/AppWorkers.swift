@@ -78,6 +78,7 @@ import Foundation
                 }
             }
             try maintain("capture",arguments:["daemon"],now:now)
+            if installation.isolated { message = "Mac 独立验证版"; return }
             guard FileManager.default.fileExists(atPath:installation.run.appendingPathComponent("peer.json").path) else {
                 message = "等待登记设备"
                 return

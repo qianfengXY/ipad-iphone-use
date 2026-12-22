@@ -60,6 +60,44 @@ private struct PointerSurface {
     }
 }
 
+// On iPhone a large first jump can move the pointer without starting a swipe.
+// Stay on the requested line and spend part of the existing duration on the lead-in.
+private struct PhoneDragLead {
+    let offset: CGPoint
+    let steps: Int
+    // Up to 18 held reports in the first 5 ms. These bounds were checked on
+    // an iPhone 16 Pro. Return to the normal cadence for the rest of the line.
+    var seconds: Double { 0.005 * Double(steps) / 18 }
+
+    init?(from start: CGPoint, to end: CGPoint, duration: Double?) {
+        let dx = end.x - start.x, dy = end.y - start.y
+        guard abs(dx) > 19, abs(dx) >= 2 * abs(dy) else { return nil }
+        let length = hypot(dx,dy)
+        let distance: Double
+        if let duration {
+            // Do not accelerate fine adjustments or crowd very short gestures.
+            guard length >= 400, duration >= 0.12 else { return nil }
+            distance = min(342, length * 0.45)
+        } else {
+            // A live preview can only interpolate as far as the latest mouse event.
+            distance = min(342, length)
+        }
+        offset = CGPoint(x:dx * distance / length, y:dy * distance / length)
+        steps = Int(ceil(distance / 19))
+    }
+
+    func emit(from start: CGPoint, send: (CGPoint) throws -> Void) throws {
+        let origin = ProcessInfo.processInfo.systemUptime
+        for i in 1...steps {
+            let fraction = Double(i) / Double(steps)
+            let wait = origin + seconds * fraction - ProcessInfo.processInfo.systemUptime
+            if wait > 0 { Thread.sleep(forTimeInterval:wait) }
+            let point = CGPoint(x:start.x + offset.x * fraction, y:start.y + offset.y * fraction)
+            try send(point)
+        }
+    }
+}
+
 // Emit every waypoint with the button held, distributing time by distance in screenshot pixels.
 private func traceDrag(from start: CGPoint, through stops: [CGPoint], seconds: Double, easing: Bool,
                        emit: (CGPoint) throws -> Void) throws {
@@ -106,16 +144,20 @@ private func traceDrag(from start: CGPoint, through stops: [CGPoint], seconds: D
 
 private func primaryGesture(surface: PointerSurface, start: CGPoint, stops: [CGPoint],
                             seconds: Double, hover: Double, endPause: Double, easing: Bool = false,
+                            lead: PhoneDragLead? = nil,
                             send: ([UInt8]) throws -> Void) throws {
     var position = start
     try send(surface.report(start))
     Thread.sleep(forTimeInterval: hover)
     do {
         try send(surface.report(start, buttons: 1))
-        try traceDrag(from: start, through: stops, seconds: seconds - endPause, easing: easing) { point in
-            try send(surface.report(point, buttons: 1))
+        func moveHeld(_ point: CGPoint) throws {
+            try send(surface.report(point, buttons:1))
             position = point
         }
+        if let lead { try lead.emit(from:start,send:moveHeld) }
+        let remaining = seconds - endPause - (lead?.seconds ?? 0)
+        try traceDrag(from:position,through:stops,seconds:remaining,easing:easing,emit:moveHeld)
         if easing {
             let samples = max(1, Int(ceil(endPause / 0.08)))
             for _ in 0..<samples {
@@ -157,6 +199,14 @@ func performHIDAction(_ action: InputAction, _ args: Object, caps: Bool, timing:
             strokes = [try KeyStroke.chord("cmd+h")]
         } else {
             guard let keys = args["key"] as? String else { throw ServiceError("invalid_argument", "需要按键名称。") }
+            // The paired consumer descriptor declares Volume Up and Down in report 5, bits 1 and 2.
+            if let bit = ["volume_up":UInt8(2),"volume_down":UInt8(4)][keys.lowercased()] {
+                guard ClassicHIDDescriptor.inputBytes[5] == 1 else {
+                    throw ServiceError("unsupported_action","此连接没有可用的音量键。")
+                }
+                try press([0xa1,5,bit],release:[0xa1,5,0])
+                return
+            }
             strokes = [try KeyStroke.chord(keys)]
         }
         for (index, stroke) in strokes.enumerated() {
@@ -164,6 +214,21 @@ func performHIDAction(_ action: InputAction, _ args: Object, caps: Bool, timing:
             catch {
                 throw ServiceError("input_interrupted", "已完整发送 \(index) 个按键，第 \(index + 1) 个未能确认完成。\(error.localizedDescription)")
             }
+        }
+    case .doubleHome, .padNavigation:
+        // The paired consumer descriptor already declares AC Home in report 5, bit 0.
+        // The transport supplies targetHost from the actual session, never the client.
+        let phone = action == .doubleHome
+        guard args["targetHost"] as? String == (phone ? "iphone" : "ipad"), ClassicHIDDescriptor.inputBytes[5] == 1 else {
+            throw ServiceError("unsupported_action","此连接没有可用的主屏幕按键。")
+        }
+        let name = phone ? "switcher" : args["action"] as? String
+        guard name == "switcher" || name == "home" else {
+            throw ServiceError("invalid_argument","未知的 iPad 导航操作。")
+        }
+        for index in 0..<(name == "switcher" ? 2 : 1) {
+            if index > 0 { Thread.sleep(forTimeInterval:0.09) }
+            try press([0xa1,5,1],release:[0xa1,5,0])
         }
     case .appSwitcher:
         try AppSwitcherRoute(hasHomeButton: args["hasHomeButton"] as? Bool).requireGesture()
@@ -207,7 +272,35 @@ func performHIDAction(_ action: InputAction, _ args: Object, caps: Bool, timing:
     case .move, .click, .drag, .longPress:
         let surface = try PointerSurface(args)
         let start = try surface.point(args)
-        if action == .move { try send(surface.report(start)); return }
+        if action == .move {
+            // Direct control streams raw pointer states. Tool calls never carry a button mask.
+            guard let held = (args["buttons"] ?? 0) as? Int, (0...7).contains(held) else {
+                throw ServiceError("invalid_argument", "指针按键状态无效。")
+            }
+            if held == 1, args["targetHost"] as? String == "iphone", let previous = args["dragFrom"] as? Object {
+                let from = try surface.point(previous)
+                let press = previous["press"] as? Bool == true
+                var position = from
+                func moveHeld(_ point: CGPoint) throws {
+                    try send(surface.report(point,buttons:1))
+                    position = point
+                }
+                do {
+                    if press { try moveHeld(from) }
+                    if let lead = PhoneDragLead(from:from,to:start,duration:nil) {
+                        try lead.emit(from:from,send:moveHeld)
+                    }
+                    if surface.report(position) != surface.report(start) { try moveHeld(start) }
+                } catch {
+                    // A combined press hasn't reached the preview's held/history state yet.
+                    if press { try? send(surface.report(position)) }
+                    throw error
+                }
+                return
+            }
+            try send(surface.report(start, buttons: UInt8(held)))
+            return
+        }
         if action == .click {
             let buttons: [String: UInt8] = ["left": 1, "right": 2, "middle": 4]
             guard let button = buttons[args["button"] as? String ?? "left"],
@@ -233,8 +326,14 @@ func performHIDAction(_ action: InputAction, _ args: Object, caps: Bool, timing:
         }
         let seconds = ms.doubleValue/1000
         let endPause = action == .drag ? min(0.08, seconds * 0.17) : 0
-        try primaryGesture(surface: surface, start: start, stops: stops, seconds: seconds,
-                           hover: max(0.14, Double(timing.clickMs)/1000), endPause: endPause, send: send)
+        // Preserve explicit waypoints, vertical gestures and the iPad's existing timing.
+        var lead: PhoneDragLead?
+        if action == .drag, args["targetHost"] as? String == "iphone", stops.count == 1 {
+            lead = PhoneDragLead(from:start,to:stops[0],duration:seconds - endPause)
+        }
+        let hover = max(lead == nil ? 0.14 : 0.04, Double(timing.clickMs)/1000)
+        try primaryGesture(surface:surface,start:start,stops:stops,seconds:seconds,
+                           hover:hover,endPause:endPause,lead:lead,send:send)
     default:
         throw ServiceError("unsupported_action", "当前配对描述符不支持此输入动作。")
     }

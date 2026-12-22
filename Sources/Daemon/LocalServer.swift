@@ -72,7 +72,8 @@ final class LocalServer {
 
     deinit { unlink(path); close(listener); close(lock) }
 
-    func start(preview: ((Int32, Object) throws -> Void)? = nil, _ handler: @escaping (String, Object) throws -> Object) {
+    func start(preview: ((Int32, Object) throws -> Void)? = nil,
+               identify: ((Int32, Object) -> Object)? = nil, _ handler: @escaping (String, Object) throws -> Object) {
         DispatchQueue.global(qos: .userInitiated).async {
             while true {
                 let client = accept(self.listener, nil, nil)
@@ -101,7 +102,7 @@ final class LocalServer {
                             try preview(client, args)
                             return
                         }
-                        reply = ["ok": true, "result": try handler(op, args)]
+                        reply = ["ok": true, "result": try handler(op, identify?(client,args) ?? args)]
                         shutdown = op == "shutdown"
                     } catch {
                         let typed = error as? ServiceError
@@ -123,6 +124,10 @@ final class LocalServer {
     static func write(_ object: Object, to fd: Int32) -> Bool {
         guard var data = try? JSONSerialization.data(withJSONObject: object, options: [.withoutEscapingSlashes]) else { return false }
         data.append(10)
+        return write(data, to:fd)
+    }
+
+    static func write(_ data: Data, to fd: Int32) -> Bool {
         return data.withUnsafeBytes { bytes in
             guard let start = bytes.baseAddress else { return false }
             var offset = 0

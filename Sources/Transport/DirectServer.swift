@@ -91,6 +91,12 @@ func startDirectWorker(_ object: UnsafeMutableRawPointer, _ root: UnsafePointer<
             let fields = op == "host_report" ? args["arguments"] as? Object : args
             guard let host, let name, let fields, let action=InputAction(rawValue:name) else { throw ServiceError("unknown_op","未知的目标或输入动作。") }
             return try actions.withLock {
+                if action == .padNavigation {
+                    let published = listener.primaryStatus()["reportDescriptorBytes"] as? Int
+                    guard ClassicHIDDescriptor.canWriteHome(publishedBytes:published) else {
+                        throw ServiceError("home_report_unavailable","当前发布端没有匹配的主屏幕报告。")
+                    }
+                }
                 if action == .scroll {
                     let published = listener.primaryStatus()["reportDescriptorBytes"] as? Int
                     guard ClassicHIDDescriptor.canWriteWheel(publishedBytes: published) else {

@@ -6,6 +6,8 @@ struct AppInstallation {
     let bundle: URL
     let support: URL
     let logs: URL
+    // The side build has its own bundle ID, storage, socket, logs and no physical input workers.
+    var isolated: Bool { Bundle.main.bundleIdentifier?.hasSuffix(".macdev") == true }
     var run: URL { support.appendingPathComponent("run",isDirectory:true) }
     var activationFile: URL { support.appendingPathComponent("activation.json") }
     var activated: Bool {
@@ -57,6 +59,7 @@ struct AppInstallation {
         env["IPADUSE_APP_LOGS"] = logs.path
         env["IPADUSE_APP_BUNDLE"] = bundle.path
         env["IPADUSE_APP_PARENT_PID"] = String(getpid())
+        if isolated { env["IPADUSE_MAC_ONLY"] = "1" }
         return env
     }
 

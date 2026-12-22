@@ -69,6 +69,12 @@ final class HIDInputWorker {
                     }
                 }
                 guard let action = InputAction(rawValue: actionName) else { throw ServiceError("unknown_op", "未知输入操作。") }
+                if action == .padNavigation {
+                    let published = DispatchQueue.main.sync { transport.inputStatus["reportDescriptorBytes"] as? Int }
+                    guard ClassicHIDDescriptor.canWriteHome(publishedBytes:published) else {
+                        throw ServiceError("home_report_unavailable","当前发布端没有匹配的主屏幕报告。")
+                    }
+                }
                 let (session, caps) = try DispatchQueue.main.sync { let link = try destination(); return (link.readyInputChannel(), link.capsLock) }
                 guard let session else {
                     throw ServiceError("input_unavailable", "配对 iPad 的 HID 通道尚未就绪。")

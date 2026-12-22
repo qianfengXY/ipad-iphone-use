@@ -1,0 +1,139 @@
+import AppKit
+import ApplicationServices
+
+/// Policy changes are local UI actions. The worker can read the files but never grants tools access.
+@MainActor final class MacControlMenu: NSObject {
+    private let settings: MacControlSettings
+    private let socket = "ipadused.sock"
+    private var current: NSMenu?
+    private let help = """
+        打开后，已接入的客户端可以读取 Mac 窗口。只有勾选的应用允许操作。
+        请在「系统设置 → 隐私与安全性」中为「iPad & iPhone Use」开启以下权限。
+        「屏幕与系统录音」用于窗口截图和文字识别。
+        「辅助功能」用于读取界面元素和后台输入。
+        """
+    init(support: URL) { settings = MacControlSettings(support:support) }
+
+    @discardableResult private func item(_ menu: NSMenu, _ title: String, _ selector: Selector? = nil) -> NSMenuItem {
+        let entry = menu.addItem(withTitle:title,action:selector,keyEquivalent:"")
+        entry.target = self
+        entry.isEnabled = selector != nil
+        return entry
+    }
+
+    func makeMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        current = menu
+        let on = settings.enabled
+        item(menu,"启用 Mac 控制",#selector(toggle)).state = on ? .on : .off
+        guard on else {
+            item(menu,"关闭时，客户端无法读取或操作 Mac")
+            return menu
+        }
+        let screen = CGPreflightScreenCaptureAccess()
+        let access = AXIsProcessTrusted()
+        item(menu,screen ? "屏幕与系统录音 · 已允许" : "设置屏幕与系统录音权限…",#selector(screenPermission))
+        item(menu,access ? "辅助功能 · 已允许" : "设置辅助功能权限…",#selector(accessibilityPermission))
+        menu.addItem(.separator())
+        item(menu,"允许后台操作 · 未勾选的应用只读")
+        if screen {
+            item(menu,"正在读取窗口…").tag = 101
+            let menuID = ObjectIdentifier(menu)
+            let path = socket
+            DispatchQueue.global(qos:.userInitiated).async { [weak self] in
+                let response = try? PreviewStream.command("mac_apps",args:[:],path:path,timeoutSeconds:8)
+                var apps: [String:String] = [:]
+                for row in response?["windows"] as? [[String:Any]] ?? [] {
+                    guard let bundle = row["bundle"] as? String, !bundle.isEmpty else { continue }
+                    apps[bundle] = row["app"] as? String ?? bundle
+                }
+                let snapshot = apps
+                DispatchQueue.main.async {
+                    guard let self, let menu = self.current, ObjectIdentifier(menu) == menuID,
+                          let loading = menu.item(withTag:101), self.settings.enabled else { return }
+                    menu.removeItem(loading)
+                    if response == nil { self.item(menu,"读取失败，请核对权限并重新打开菜单") }
+                    self.populate(menu,apps:snapshot)
+                }
+            }
+        } else {
+            item(menu,"允许屏幕录制后可查看当前窗口")
+            populate(menu,apps:[:])
+        }
+        return menu
+    }
+
+    private func populate(_ menu: NSMenu, apps: [String:String]) {
+        let grants = MacControlSettings.allowed(at:settings.policy)
+        for (id,name) in apps.sorted(by:{ $0.value.localizedStandardCompare($1.value) == .orderedAscending }) {
+            let denied = MacControlSettings.refused(id)
+            let entry = item(menu,denied ? name + " · 始终只读" : name,denied ? nil : #selector(changeGrant(_:)))
+            entry.representedObject = id
+            entry.toolTip = id
+            entry.state = grants.contains(id) ? .on : .off
+        }
+        let absent = grants.subtracting(apps.keys)
+        if !absent.isEmpty {
+            menu.addItem(.separator())
+            item(menu,"暂无窗口 · 可取消授权")
+            for id in absent.sorted() {
+                let entry = item(menu,id,#selector(changeGrant(_:)))
+                entry.representedObject = id
+                entry.state = .on
+            }
+        } else if apps.isEmpty {
+            item(menu,"未授权任何应用")
+        }
+    }
+
+    @objc private func toggle() {
+        let next = !settings.enabled
+        if next {
+            let prompt = NSAlert()
+            prompt.messageText = "启用 Mac 控制？"
+            prompt.informativeText = help
+            prompt.addButton(withTitle:"启用")
+            prompt.addButton(withTitle:"取消")
+            guard prompt.runModal() == .alertFirstButtonReturn else { return }
+        }
+        do {
+            try settings.setEnabled(next)
+            current = nil
+            let path = socket
+            DispatchQueue.global(qos:.utility).async {
+                _ = try? PreviewStream.command("mac_control_state",args:[:],path:path,timeoutSeconds:3)
+            }
+        } catch { showError(error) }
+    }
+
+    @objc private func changeGrant(_ sender: NSMenuItem) {
+        guard settings.enabled, let bundle = sender.representedObject as? String else { return }
+        do { try settings.setAllowed(bundle,sender.state != .on) }
+        catch { showError(error) }
+    }
+
+    private func showError(_ error: Error) {
+        let alert = NSAlert()
+        alert.messageText = "无法保存 Mac 控制设置"
+        alert.informativeText = error.localizedDescription
+        alert.runModal()
+    }
+
+    @objc private func screenPermission() {
+        if !CGPreflightScreenCaptureAccess() { _ = CGRequestScreenCaptureAccess() }
+        openPrivacy("ScreenCapture")
+    }
+    @objc private func accessibilityPermission() {
+        if !AXIsProcessTrusted() {
+            let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String:true] as CFDictionary
+            _ = AXIsProcessTrustedWithOptions(options)
+        }
+        openPrivacy("Accessibility")
+    }
+    private func openPrivacy(_ pane: String) {
+        if let url = URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_" + pane) {
+            NSWorkspace.shared.open(url)
+        }
+    }
+}

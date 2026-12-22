@@ -114,7 +114,7 @@ final class DeviceCalibration {
     func axes(_ host: InputHost, screen: LiveScreen, width: Int, height: Int) throws -> Object {
         let p = try current(host,screen)
         guard let value = p.orientation(width:width,height:height)?.scroll else {
-            throw ServiceError("calibration_required","当前方向无有效滚动标定，请执行 ipaduse calibrate \(host.rawValue) --only scroll。")
+            throw ServiceError("calibration_required","当前方向无有效滚动标定，请执行 deviceuse calibrate \(host.rawValue) --only scroll。")
         }
         return value.mapValues(\.object)
     }
@@ -176,7 +176,7 @@ final class DeviceCalibration {
                     "metadataSource":profile.metadataSource as Any? ?? NSNull(),
                     "model":profile.model as Any? ?? NSNull(),
                     "coverage":coverage,
-                    "nextStep":fullyCalibrated ? "几何标定已就绪。" : "执行 ipaduse calibrate \(host.rawValue)；可在设置的关于本机页读取版本，或用 --system-version 与 --home-button 补充已核对的元数据。"]
+                    "nextStep":fullyCalibrated ? "几何标定已就绪。" : "执行 deviceuse calibrate \(host.rawValue)；可在设置的关于本机页读取版本，或用 --system-version 与 --home-button 补充已核对的元数据。"]
         }
     }
 
