@@ -121,6 +121,8 @@ def register_paired(family=None, name=None, usb_id=None, display_name=None):
     row = choices[int(picked)-1]
     suggested = row.get("suggestedName") or ""
     if not name and suggested:
+        if row.get("suggestedSource") == "bluetooth_pairing":
+            print(f"建议名称“{suggested}”来自系统蓝牙配对记录（这台 Mac 唯一配对的手机），不是从设备画面读到的；请核对它就是插着线的这部。")
         name = input(f"设备名称（回车使用 {suggested}）：").strip() or suggested
     name = name or input("输入“设置 → 通用 → 关于本机”中这台设备的准确名称：").strip()
     if not name:
