@@ -270,15 +270,28 @@ final class IPadDaemon {
         } else {
             try backend.perform(.key, arguments: ["key": "return"])
         }
-        var finalState = settleSearch()
-        let after = try observe()
-        if spotlight(after), let current = firstResult(after) {
-            try perform(.click, ["x": current.centerX, "y": current.centerY], observedSize: geometry)
-            finalState = settleSearch()
-            guard !spotlight(try observe()) else {
-                throw ServiceError("app_open_unconfirmed", "聚焦面板仍在，未能确认 App 已打开。")
-            }
+        // Launching can take seconds. Clicking the result too early would land inside the new app.
+        // Only the result heading counts: Safari's own start page also shows Siri Suggestions.
+        func searchClosed() throws -> Bool {
+            let end = ProcessInfo.processInfo.systemUptime + 3
+            repeat {
+                settleSearch()
+                if !(try observe()).contains(where: heading) { return true }
+                Thread.sleep(forTimeInterval: 0.1)
+            } while ProcessInfo.processInfo.systemUptime < end
+            return false
         }
+        var opened = try searchClosed()
+        if !opened {
+            let rows = try observe()
+            if let current = firstResult(rows) {
+                try perform(.click, ["x": current.centerX, "y": current.centerY], observedSize: geometry)
+                opened = try searchClosed()
+            } else { opened = !rows.contains(where: heading) }
+        }
+        guard opened else { throw ServiceError("app_open_unconfirmed", "聚焦面板仍在，未能确认 App 已打开。") }
+        // Let the launch animation finish, because the device can ignore a key pressed during it.
+        var finalState = screen.waitUntilStable(minMs: 500, maxMs: 1500)
         finalState["app"] = name
         finalState["searchResult"] = best.text
         return finalState
@@ -583,6 +596,16 @@ final class IPadDaemon {
         return result
     }
 
+    /// Wait for the first visible reaction to an input, so an unchanged old frame is not taken as settled.
+    private func pictureChanged(from before: FrameFingerprint, within seconds: Double) -> Bool {
+        let end = ProcessInfo.processInfo.systemUptime + seconds
+        repeat {
+            if let now = screen.currentFingerprint, !before.matches(now, delta:12, permille:30) { return true }
+            Thread.sleep(forTimeInterval:0.02)
+        } while ProcessInfo.processInfo.systemUptime < end
+        return false
+    }
+
     private func step(_ op: String, args: Object) throws -> Object {
         switch op {
         case "wait": return try wait(args)
@@ -594,19 +617,25 @@ final class IPadDaemon {
             let selection = try findText(args, tapping: true)
             return selection.merging(policy.wait(on: screen)) { _, new in new }
         case "home":
+            let policy = try SettlePolicy(args["settle"])
             let before = screen.currentFingerprint
             try perform(.home, args)
-            if host == .ipad, let before {
-                let settled = screen.waitUntilStable(minMs:420, maxMs:850)
-                if settled["stable"] as? Bool == true, let after = screen.currentFingerprint,
-                   before.matches(after, delta:12, permille:30) {
+            if host == .iphone && policy.skipped { return ["performed":"home"] }
+            if let before, !pictureChanged(from:before, within:0.9), screen.currentFingerprint != nil {
+                if host == .ipad {
                     // Exposé can consume Cmd-H. Return to the recent app, then issue the same Home shortcut.
                     try backend.perform(.key,arguments:["key":"cmd+tab"])
                     _ = screen.waitUntilStable(minMs:550,maxMs:950)
-                    try perform(.home,args)
                 }
+                // A key pressed during an animation can be ignored. Pressing Home again is harmless.
+                let retry = screen.currentFingerprint
+                try perform(.home,args)
+                if let retry { _ = pictureChanged(from:retry, within:0.9) }
             }
-            return ["performed":"home"]
+            if policy.skipped { return ["performed":"home"] }
+            // The old app stays still for a moment before it closes, so the usual short wait ends too soon.
+            let settled = args["settle"] == nil ? screen.waitUntilStable(minMs:350,maxMs:1200) : policy.wait(on:screen)
+            return ["performed":"home"].merging(settled) { _, new in new }
         case "open_app":
             guard let name = args["name"] as? String, !name.isEmpty else { throw invalid("name") }
             let result = try openApplication(name)
