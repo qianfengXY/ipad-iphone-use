@@ -25,6 +25,7 @@ import Foundation
         precondition(serviceText("已收到有线iPad视频帧。") == "Receiving the iPad screen.")
         precondition(serviceText("设备正由「Codex」操作。") == "The device is being used by Codex.")
         precondition(serviceText("USB 已连接。发现 0 个移动设备画面源，匹配已登记 iPad 的有 0 个。请解锁该设备并重新连接数据线。").hasPrefix("Connected by USB"))
+        precondition(serviceText("等待iPhone首帧失败。画面服务没有响应，正在自动重新启动。请稍等几秒再试。").hasPrefix("The screen service"))
         precondition(serviceText("something else") == "something else")
         precondition(PreviewClient(name:"终端 4481",phase:"running").title == "Terminal · Working")
         precondition(PreviewClient(name:"直接操作 · Mac mouse and keyboard",phase:"running").modeTitle ==

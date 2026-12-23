@@ -206,6 +206,7 @@ func findWiredScreen(family: String, expectedUSB: String? = nil, verifiedSources
             all += observed.filter { !fresh.contains($0.uniqueID) }
         }
         let candidates = all.filter { $0.hasMediaType(.muxed) }
+        if !candidates.isEmpty { DiscoveryRecovery.shared.noteScreen() }
         let ids = all.map { $0.uniqueID }.sorted()
         if ids != previous {
             logEvent("枚举外部来源", ["来源": all.map { device -> [String: Any] in

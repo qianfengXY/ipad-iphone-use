@@ -45,8 +45,10 @@ func normalizedID(_ value: String) -> String {
 }
 
 func externalCaptureDevices() -> [AVCaptureDevice] {
-    AVCaptureDevice.DiscoverySession(deviceTypes: [.external], mediaType: nil, position: .unspecified)
+    let devices = AVCaptureDevice.DiscoverySession(deviceTypes: [.external], mediaType: nil, position: .unspecified)
         .devices.filter { $0.isConnected && !$0.isContinuityCamera }
+    if devices.contains(where: { $0.hasMediaType(.muxed) }) { DiscoveryRecovery.shared.noteScreen() }
+    return devices
 }
 
 func enableScreenDevices() throws {

@@ -14,6 +14,7 @@ enum ServiceText {
     }
 
     private static let patterns: [(String, String)] = [
+        ("(等待.+首帧失败。)?画面服务没有响应，正在自动重新启动。请稍等几秒再试。", "The screen service did not respond and is restarting. Try again in a few seconds."),
         ("有线(.+)取帧已关闭，截图或操作时开启。", "$1 screen capture is off. It starts when a screenshot or action needs it."),
         ("等待有线 ?(.+?) ?画面。", "Waiting for the $1 screen."),
         ("等待有线(.+)首帧。", "Waiting for the first $1 frame."),

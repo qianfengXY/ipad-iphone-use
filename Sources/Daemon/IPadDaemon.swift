@@ -774,6 +774,10 @@ func runIPadDaemon() {
     let directory = AppPaths.run
     do {
         let server = try LocalServer(directory: directory)
+        DiscoveryRecovery.shared.restart = {
+            // Leave time to answer the waiting client. The app starts this service again.
+            DispatchQueue.global().asyncAfter(deadline:.now() + 1) { exit(0) }
+        }
         let screen = LiveScreen()
         let daemon = DeviceService(screen: screen, directory: directory)
         server.start(preview: daemon.preview.stream, identify: ControlClient.identify) { try daemon.handle(op: $0, args: $1) }

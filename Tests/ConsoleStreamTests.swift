@@ -489,8 +489,34 @@ extension PreviewFeed: @unchecked Sendable {}
         print("OK: reject other registered frame sizes without identifying devices by size")
     }
 
+    static func testDiscoveryRecovery() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("restarts-"+UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:file) }
+        var now = 1000.0, restarts = 0
+        func process() -> DiscoveryRecovery {
+            let next = DiscoveryRecovery(file:file) { now }
+            next.restart = { restarts += 1 }
+            return next
+        }
+        precondition(!DiscoveryRecovery(file:file) { now }.recover())
+        let healthy = process()
+        healthy.noteScreen()
+        precondition(!healthy.recover() && restarts == 0)
+        let stuck = process()
+        precondition(stuck.recover() && stuck.recover() && restarts == 1)
+        for expected in 2...3 { now += 30; precondition(process().recover() && restarts == expected) }
+        now += 30
+        precondition(!process().recover() && restarts == 3)
+        now += 600
+        precondition(process().recover() && restarts == 4)
+        now = 5
+        precondition(process().recover() && restarts == 5)
+        print("OK: restart a capture service that never saw a screen, at most three times in ten minutes")
+    }
+
     static func main() throws {
         setenv("DEVICEUSE_LANGUAGE","zh",1)
+        try testDiscoveryRecovery()
         testFrameIdentity()
         testPhoneCards()
         testPhoneNotificationCenter()

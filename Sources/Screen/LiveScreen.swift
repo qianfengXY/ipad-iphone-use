@@ -367,6 +367,7 @@ final class LiveScreen: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             clear("camera_permission", "摄像头权限\(cameraStatus(access))。")
             return
         }
+        let began = ProcessInfo.processInfo.systemUptime
         do {
             let devices = try WiredDevice.connected()
             let target: WiredDevice
@@ -449,9 +450,11 @@ final class LiveScreen: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
             // Framework error descriptions can contain hardware identifiers. Publish only our
             // own diagnostic copy or the framework's error domain and integer code.
             let failure = error as NSError
-            let message = (error as? CaptureFailure)?.message ??
+            var message = (error as? CaptureFailure)?.message ??
                 "有线采集失败（\(failure.domain) \(failure.code)），请核对 USB 连接、授权和设备状态。"
             logger.error("有线采集重试。\(message, privacy: .public)")
+            // Identity and cable errors come back at once. Only a full search says anything about the service.
+            if error is CaptureFailure, ProcessInfo.processInfo.systemUptime - began >= 14, DiscoveryRecovery.shared.recover() { message = DiscoveryRecovery.message }
             clear("capture_unavailable", message)
             nextAttempt = ProcessInfo.processInfo.systemUptime + 4
         }
