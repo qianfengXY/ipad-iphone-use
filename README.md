@@ -10,7 +10,7 @@ Requires a Mac with Apple silicon, macOS 26 or later, and a USB data cable. No d
 
 ## Getting started
 
-The app follows your Mac's language: Chinese if your Mac is set to Chinese, English otherwise.
+The app follows your Mac's language: Chinese if your Mac is set to Chinese, English otherwise. You can switch between English and Chinese on the first setup screen, or later from **Language** in the app's menu bar menu.
 
 1. **Install.** Open the DMG, drag the app into `Applications`, then open it from there.
 2. **Connect your device.** Plug the iPad or iPhone into the Mac with the data cable, unlock it and tap **Trust**. On iPhone, also turn on **Settings → Accessibility → Touch → AssistiveTouch**.

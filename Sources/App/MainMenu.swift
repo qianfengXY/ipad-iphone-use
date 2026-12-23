@@ -9,6 +9,10 @@ import ServiceManagement
     private var item: NSStatusItem!
     private let menu = NSMenu()
     private let loginItem = LoginItemControl()
+    private lazy var languageMenu = LanguageMenu { [weak self] in
+        try AppRelaunch.schedule(console:self?.preview?.window.isVisible == true)
+        NSApp.terminate(nil)
+    }
     private lazy var clients = ClientMenu(bundle:install.bundle)
     private var connectOnReady = false
     private var retrySetupUntil = 0.0
@@ -102,12 +106,20 @@ import ServiceManagement
             }
         } catch { notice(L("暂时无法启用","Could not enable yet"),error.localizedDescription); return }
         NSApp.activate()
-        let alert = NSAlert()
-        alert.messageText = L("连接你的 iPad 或 iPhone","Connect your iPad or iPhone")
-        alert.informativeText = L("用数据线连接并解锁设备，出现提示时点「信任」。\n\n接下来请允许蓝牙和摄像头权限。蓝牙用于键盘和指针，摄像头权限用于读取 USB 屏幕画面。手机和平板上无需安装应用。\n\n稍后也可以从 Mac 菜单栏继续设置。","Connect your device with a data cable, unlock it and tap Trust if asked.\n\nNext, allow Bluetooth and Camera access. Bluetooth provides the keyboard and pointer. Camera access is how macOS lets the app read the device's screen over USB. Nothing needs to be installed on the device.\n\nYou can also finish setup later from the Mac menu bar.")
-        alert.addButton(withTitle:L("启用设备服务","Enable Device Service"))
-        alert.addButton(withTitle:L("稍后","Later"))
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        var answer = NSApplication.ModalResponse.cancel
+        repeat {
+            let alert = NSAlert()
+            alert.messageText = L("连接你的 iPad 或 iPhone","Connect your iPad or iPhone")
+            alert.informativeText = L("用数据线连接并解锁设备，出现提示时点「信任」。\n\n接下来请允许蓝牙和摄像头权限。蓝牙用于键盘和指针，摄像头权限用于读取 USB 屏幕画面。手机和平板上无需安装应用。\n\n稍后也可以从 Mac 菜单栏继续设置。","Connect your device with a data cable, unlock it and tap Trust if asked.\n\nNext, allow Bluetooth and Camera access. Bluetooth provides the keyboard and pointer. Camera access is how macOS lets the app read the device's screen over USB. Nothing needs to be installed on the device.\n\nYou can also finish setup later from the Mac menu bar.")
+            alert.addButton(withTitle:L("启用设备服务","Enable Device Service"))
+            alert.addButton(withTitle:L("稍后","Later"))
+            // Windows built earlier keep their language, so offer the choice only before the first one.
+            let picker = preview == nil ? LanguagePicker() : nil
+            alert.accessoryView = picker?.view
+            answer = withExtendedLifetime(picker) { alert.runModal() }
+            if answer == LanguagePicker.changed, note != nil { note = L("设备权限尚未就绪","Permissions needed") }
+        } while answer == LanguagePicker.changed
+        guard answer == .alertFirstButtonReturn else { return }
         switch CBManager.authorization {
         case .allowedAlways: requestCamera()
         case .notDetermined:
@@ -279,6 +291,10 @@ import ServiceManagement
             setup.isEnabled = true
             menu.addItem(.separator())
         }
+        let language = menu.addItem(withTitle:L("语言","Language"),action:nil,keyEquivalent:"")
+        language.image = NSImage(systemSymbolName:"globe",accessibilityDescription:nil)
+        language.submenu = languageMenu.makeMenu()
+        language.isEnabled = true
         let login = loginItem.status()
         action(L("登录时启动","Open at Login"),#selector(toggleLogin)).state = login == .enabled ? .on : (login == .requiresApproval ? .mixed : .off)
         if login == .requiresApproval { action(L("打开登录项设置…","Open Login Items Settings…"),#selector(openLoginSettings)) }

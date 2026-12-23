@@ -18,6 +18,11 @@ For Macs with Apple silicon and macOS 26 or later. You also need a USB data cabl
    confirm, then restart that client. Start a new chat and type:
    Use deviceuse to list the connected devices.
 
+Language
+
+The app follows your Mac's language. Switch between English and Chinese on the
+first setup screen, or later under Language in the menu bar.
+
 Console
 
 Choose Console from the menu bar to see your devices live. Turn on Direct Control

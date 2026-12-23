@@ -30,6 +30,18 @@ import Foundation
         precondition(PreviewClient(name:"直接操作 · Mac mouse and keyboard",phase:"running").modeTitle ==
                      "Direct Control · Mac mouse and keyboard · Working")
 
+        for (languages,chinese) in [(["zh-Hans-CN","en"],true),(["zh-Hant-TW"],true),(["en-CN","zh-Hans"],false),(["fr-FR"],false),([],false)] {
+            precondition(AppLanguage.isChinese(languages) == chinese,"\(languages)")
+        }
+        precondition(!AppLanguage.isChinese(nil))
+        let suite = "deviceuse.language-test." + UUID().uuidString
+        let defaults = UserDefaults(suiteName:suite)!
+        for language in AppLanguage.allCases + [.system] {
+            language.save(in:defaults)
+            precondition(AppLanguage.saved(in:defaults,domain:suite) == language)
+        }
+        defaults.removePersistentDomain(forName:suite)
+
         let view = PreviewWindow(path:"test-no-socket")
         let window = view.window
         let root = window.contentView!

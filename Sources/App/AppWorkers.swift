@@ -15,7 +15,11 @@ import Foundation
     private let recovery: RecoveryCheck
     private let checkLegacy: () throws -> Bool
     private let uptime: () -> Double
-    private(set) var message = L("等待启用","Not enabled yet")
+    private var latestMessage: String?
+    private(set) var message: String {
+        get { latestMessage ?? L("等待启用","Not enabled yet") }
+        set { latestMessage = newValue }
+    }
     var running: Bool { operating }
 
     init(_ installation: AppInstallation, checkLegacy: @escaping () throws -> Bool = AppInstallation.legacyIsRunning,
