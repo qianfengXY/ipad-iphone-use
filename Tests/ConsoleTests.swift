@@ -708,6 +708,7 @@ extension DeviceArbiter: @unchecked Sendable {}
     }
 
     @MainActor static func main() throws {
+        setenv("DEVICEUSE_LANGUAGE","zh",1)
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
         checkMetalUpload()

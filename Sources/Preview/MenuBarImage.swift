@@ -9,6 +9,6 @@ func menuBarImage(bundle: Bundle = .main) -> NSImage? {
         image.addRepresentation(rep)
     }
     image.isTemplate = true
-    image.accessibilityDescription = "iPad 与 iPhone 设备"
+    image.accessibilityDescription = L("iPad 与 iPhone 设备","iPad and iPhone devices")
     return image
 }

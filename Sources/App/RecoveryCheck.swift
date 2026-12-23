@@ -44,7 +44,7 @@ final class RecoveryCheck {
 
     private func check(_ identity: UUID, writer: Int32, publisher: Int32) throws -> Bool {
         func valid() throws {
-            guard lock.withLock({ generation == identity }) else { throw AppFailure("输入服务已更换") }
+            guard lock.withLock({ generation == identity }) else { throw AppFailure(L("输入服务已更换","The input service was replaced")) }
         }
         func cmd(_ op: String, _ args: [String:Any] = [:], socket: String = "ipadused.sock") throws -> [String:Any] {
             try valid()
@@ -89,7 +89,7 @@ final class RecoveryCheck {
             guard state["deviceID"] as? String == device, let info = state["input"] as? [String:Any],
                   info["connected"] as? Bool == true, info["control"] as? Bool == true, info["interrupt"] as? Bool == true,
                   info["pid"] as? Int32 == publisher || (info["pid"] as? Int32 == writer && info["instanceID"] as? String == instance)
-            else { throw AppFailure("输入会话已改变") }
+            else { throw AppFailure(L("输入会话已改变","The input session changed")) }
             return info
         }
         let initial = try input()

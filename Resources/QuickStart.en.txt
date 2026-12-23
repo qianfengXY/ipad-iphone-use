@@ -1,0 +1,38 @@
+iPad & iPhone Use
+
+For Macs with Apple silicon and macOS 26 or later. You also need a USB data cable.
+
+1  Drag the app into Applications and open it from there.
+   If macOS cannot verify the developer, first make sure you trust the source.
+   Then choose Open Anyway for this app in System Settings → Privacy & Security.
+   If macOS says the app is damaged or will harm your computer, stop.
+
+2  Connect and unlock the device, and tap Trust if asked. On iPhone, also turn on
+   Settings → Accessibility → Touch → AssistiveTouch. On the Mac, click Enable
+   Device Service and allow Bluetooth and Camera. Click Start Pairing, choose the
+   Mac in Settings → Bluetooth on the device, and check that the pairing codes
+   match. If it is already paired, just continue. Click Register and Calibrate and
+   keep the device unlocked until the preview appears.
+
+3  In the Mac menu bar, open Connect AI Client, choose Codex or Claude Desktop,
+   confirm, then restart that client. Start a new chat and type:
+   Use deviceuse to list the connected devices.
+
+Console
+
+Choose Console from the menu bar to see your devices live. Turn on Direct Control
+to use the Mac's mouse and keyboard on a device. Drag inward from the area around
+the picture to go Home, open the App Switcher, go back or pull down Notification
+Center.
+
+Screen recording
+
+Click Record at the top of the Console to start, then Stop to save. Set the save
+location, top crop and Record Device Audio in the menu bar under Record. Hide
+anything private before you record.
+
+The device's own speaker is silent during live preview and recording. Its sound
+comes back when the preview pauses.
+
+Only give screen and control access to clients you trust. You can quit the app
+from the menu bar when you are done.

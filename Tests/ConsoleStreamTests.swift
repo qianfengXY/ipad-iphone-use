@@ -485,6 +485,7 @@ extension PreviewFeed: @unchecked Sendable {}
     }
 
     static func main() throws {
+        setenv("DEVICEUSE_LANGUAGE","zh",1)
         testFrameIdentity()
         testPhoneCards()
         testPhoneNotificationCenter()

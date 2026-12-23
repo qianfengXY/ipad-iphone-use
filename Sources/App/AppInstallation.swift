@@ -24,7 +24,7 @@ struct AppInstallation {
 
     static func installed(_ bundle: Bundle = .main) throws -> Self {
         guard let id = bundle.bundleIdentifier, !id.isEmpty, !id.contains("/") else {
-            throw AppFailure("应用标识无效，请检查构建。")
+            throw AppFailure(L("应用标识无效，请检查构建。","The app identifier is invalid. Check the build."))
         }
         let fm = FileManager.default
         let lib = try fm.url(for:.libraryDirectory,in:.userDomainMask,appropriateFor:nil,create:false)
@@ -38,16 +38,16 @@ struct AppInstallation {
             try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
         }
         // Every socket endpoint is relative to this private directory so long home paths fit sockaddr_un.
-        guard FileManager.default.changeCurrentDirectoryPath(run.path) else { throw AppFailure("无法进入应用运行目录。") }
+        guard FileManager.default.changeCurrentDirectoryPath(run.path) else { throw AppFailure(L("无法进入应用运行目录。","Could not open the app's runtime folder.")) }
     }
     func activate() throws {
         try prepare()
         let gate = open(support.appendingPathComponent(".activation.lock").path,O_CREAT | O_RDWR | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC,0o600)
-        guard gate >= 0 else { throw AppFailure("无法锁定激活状态。") }
+        guard gate >= 0 else { throw AppFailure(L("无法锁定激活状态。","Could not lock the activation state.")) }
         defer { close(gate) }
         guard flock(gate,LOCK_EX | LOCK_NB) == 0,
               !FileManager.default.fileExists(atPath:support.appendingPathComponent(".import-pending").path) else {
-            throw AppFailure("设备资料尚在导入，请完成后重试。")
+            throw AppFailure(L("设备资料尚在导入，请完成后重试。","Device data is still being imported. Try again when it finishes."))
         }
         try JSONEncoder().encode(Activation(version:1,enabled:true)).write(to:activationFile,options:.atomic)
     }
@@ -77,7 +77,7 @@ struct AppInstallation {
         switch query.terminationStatus {
         case 0: return true
         case 1: return false
-        default: throw AppFailure("无法核对旧服务是否已退出。")
+        default: throw AppFailure(L("无法核对旧服务是否已退出。","Could not check whether the old service has quit."))
         }
     }
 }

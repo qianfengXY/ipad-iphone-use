@@ -13,21 +13,21 @@ struct PreviewAction: Decodable {
 struct PreviewClient: Decodable, Equatable {
     let name, phase: String
     var direct: Bool { name.hasPrefix(ControlClient.directPrefix) }
-    var mode: String { direct ? "直接操作" : "工具调用" }
+    var mode: String { direct ? L("直接操作","Direct Control") : L("工具调用","AI tools") }
     var displayName: String {
-        guard direct else { return ControlClient.display(name) }
+        guard direct else { return serviceText(ControlClient.display(name)) }
         let source = name.dropFirst(ControlClient.directPrefix.count).trimmingCharacters(in:CharacterSet(charactersIn:" ·"))
-        return source.isEmpty ? "预览窗口" : source
+        return source.isEmpty ? L("预览窗口","Console") : source
     }
     var modeTitle: String { phase == "checking" ? status : mode + " · " + title }
     var status: String {
         switch phase {
-        case "checking": return "输入自检中"
-        case "running": return "操作中"
-        case "queued": return "排队中"
-        case "reserved", "waiting": return "等待下一步"
-        case "recent": return "刚刚操作"
-        default: return "已占用"
+        case "checking": return L("输入自检中","Checking input")
+        case "running": return L("操作中","Working")
+        case "queued": return L("排队中","Queued")
+        case "reserved", "waiting": return L("等待下一步","Waiting")
+        case "recent": return L("刚刚操作","Just used")
+        default: return L("已占用","In use")
         }
     }
     var title: String { phase == "checking" ? status : displayName + " · " + status }
@@ -199,18 +199,18 @@ final class PreviewStream {
         worker.waitUntilExit()
         if worker.terminationStatus != 0 {
             throw NSError(domain:"iPadUsePreview", code:2,
-                          userInfo:[NSLocalizedDescriptionKey:"输入服务启动失败。可在终端运行 deviceuse start --wait-input 查看详情。"])
+                          userInfo:[NSLocalizedDescriptionKey:L("输入服务启动失败。可在终端运行 deviceuse start --wait-input 查看详情。","The input service did not start. For details, run deviceuse start --wait-input in Terminal.")])
         }
     }
 
     static func command(_ op: String, args: [String:Any], path: String, timeoutSeconds: Int? = nil) throws -> [String:Any] {
         func failed(_ text: String) -> NSError { NSError(domain:"iPadUsePreview",code:1,userInfo:[NSLocalizedDescriptionKey:text]) }
         let fd = socket(AF_UNIX,SOCK_STREAM,0)
-        guard fd >= 0 else { throw failed("无法打开本地连接。") }
+        guard fd >= 0 else { throw failed(L("无法打开本地连接。","Could not open a local connection.")) }
         defer { close(fd) }
         var timeout = timeval(tv_sec: timeoutSeconds ?? (op == "device_tool" ? 310 : 90), tv_usec:0)
         setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&timeout,socklen_t(MemoryLayout<timeval>.size))
-        guard connect(fd,path:path), send(["op":op,"args":args],fd:fd) else { throw failed("未连接本地守护进程。") }
+        guard connect(fd,path:path), send(["op":op,"args":args],fd:fd) else { throw failed(L("未连接本地守护进程。","Not connected to the device service.")) }
         var line = Data(), bytes = [UInt8](repeating:0,count:32768)
         while line.count < 64*1024*1024 {
             let count = Darwin.read(fd,&bytes,bytes.count)
@@ -223,18 +223,18 @@ final class PreviewStream {
                 if row?["ok"] as? Bool == true, let result = row?["result"] as? [String:Any] { return result }
                 let error = row?["error"] as? [String:Any]
                 throw NSError(domain:"iPadUsePreview",code:1,userInfo:[
-                    NSLocalizedDescriptionKey:error?["message"] as? String ?? "守护进程未能完成请求。",
+                    NSLocalizedDescriptionKey:(error?["message"] as? String).map(serviceText) ?? L("守护进程未能完成请求。","The device service could not complete the request."),
                     "serviceCode":error?["code"] as? String ?? ""
                 ])
             }
             line.append(contentsOf:slice)
         }
-        throw failed("未收到完整的守护进程响应。")
+        throw failed(L("未收到完整的守护进程响应。","The device service sent an incomplete response."))
     }
 
     private func read(path: String, continuous: Bool, device: String?, native: Bool, displayRate: Bool,
                       update: (PreviewUpdate) -> Void) -> String? {
-        let unavailable = "守护进程未连接，正在重试"
+        let unavailable = L("守护进程未连接，正在重试","Device service not connected. Retrying…")
         let socketFD = socket(AF_UNIX, SOCK_STREAM, 0)
         guard socketFD >= 0 else { return unavailable }
         defer { lock.withLock { fd = -1; close(socketFD) } }
@@ -249,7 +249,7 @@ final class PreviewStream {
     }
 
     static func receive(from socketFD: Int32, native: Bool, pooled: Bool = false, update: (PreviewUpdate) -> Void) -> String? {
-        let unavailable = "守护进程未连接，正在重试"
+        let unavailable = L("守护进程未连接，正在重试","Device service not connected. Retrying…")
         let decoder = JSONDecoder()
         lazy var pool = PreviewStorage.Pool()
         var line = Data()
@@ -262,12 +262,12 @@ final class PreviewStream {
             while !slice.isEmpty {
                 let end = slice.firstIndex(of: 10) ?? slice.endIndex
                 line.append(contentsOf: slice[..<end])
-                guard line.count <= 4 * 1024 * 1024 else { return "预览响应过大" }
+                guard line.count <= 4 * 1024 * 1024 else { return L("预览响应过大","The preview response is too large") }
                 if end == slice.endIndex { break }
                 guard let packet = try? decoder.decode(PreviewPacket.self, from: line) else {
                     if native, let reply = try? JSONSerialization.jsonObject(with:line) as? [String:Any],
                        (reply["error"] as? [String:Any])?["code"] as? String == "preview_mode" { return nil }
-                    return "守护进程未提供预览流，请更新取帧服务"
+                    return L("守护进程未提供预览流，请更新取帧服务","The device service has no preview. Update the app.")
                 }
                 line.removeAll(keepingCapacity: true)
                 slice = slice[(end + 1)...]
@@ -275,7 +275,7 @@ final class PreviewStream {
                 var storage: PreviewStorage?
                 if let count = packet.bgraBytes {
                     guard native, packet.data == nil, let w = packet.width, let h = packet.height,
-                          PreviewPixels.byteCount(width:w, height:h) == count else { return "预览帧大小无效" }
+                          PreviewPixels.byteCount(width:w, height:h) == count else { return L("预览帧大小无效","Invalid preview frame size") }
                     // The header read can also contain pixels or the next packet.
                     // Stop at the exact frame boundary, even if a pixel contains LF.
                     let prefix = min(slice.count,count)
@@ -299,7 +299,7 @@ final class PreviewStream {
                     guard complete else { return unavailable }
                     slice = slice.dropFirst(prefix)
                     guard let decoded = PreviewPixels.image(width:w,height:h,bytes:pixels,profile:packet.iccProfile)
-                    else { return "无法显示原分辨率预览帧" }
+                    else { return L("无法显示原分辨率预览帧","Could not show the full-resolution preview") }
                     image = decoded
                 } else {
                     image = packet.data.flatMap {

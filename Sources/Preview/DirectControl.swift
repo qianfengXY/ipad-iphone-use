@@ -191,7 +191,7 @@ final class DirectControl {
         let reply = try PreviewStream.command("device_tool", args:request, path:path, timeoutSeconds:6)
         lastSend = SendTiming(buttons:buttons, started:started, finished:now)
         if reply["screenChanged"] as? Bool == true {
-            throw NSError(domain:"iPadUsePreview",code:4,userInfo:[NSLocalizedDescriptionKey:"画面尺寸已变化，请按新画面重新操作。"])
+            throw NSError(domain:"iPadUsePreview",code:4,userInfo:[NSLocalizedDescriptionKey:L("画面尺寸已变化，请按新画面重新操作。","The screen size changed. Try again on the new picture.")])
         }
     }
 
@@ -225,7 +225,7 @@ final class DirectControl {
             clientName = ControlClient.directPrefix + " · " + target.source
             let begun = try PreviewStream.command("begin_device_operation", args:envelope(target.device), path:path, timeoutSeconds:20)
             guard let id = begun["operationID"] as? String else {
-                throw NSError(domain:"iPadUsePreview", code:3, userInfo:[NSLocalizedDescriptionKey:"设备未接受直接操作。"])
+                throw NSError(domain:"iPadUsePreview", code:3, userInfo:[NSLocalizedDescriptionKey:L("设备未接受直接操作。","The device did not accept direct control.")])
             }
             token = id
             device = target.device

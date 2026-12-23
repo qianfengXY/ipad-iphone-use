@@ -222,19 +222,19 @@ final class PreviewCanvas: NSView {
     var gestureHint: String? {
         guard let edge else { return nil }
         if edge.swipeReady {
-            return edge.path == .pullDown ? "松开从屏幕顶部下拉" : "松开从右边缘向左滑动"
+            return edge.path == .pullDown ? L("松开从屏幕顶部下拉","Release to pull down from the top") : L("松开从右边缘向左滑动","Release to swipe left from the right edge")
         }
-        if edge.fromMargin && edge.path == .undecided { return "拖入设备画面，松开执行" }
+        if edge.fromMargin && edge.path == .undecided { return L("拖入设备画面，松开执行","Drag onto the screen, then release") }
         if edge.notificationIndicator && (edge.action == .home || edge.action == .switcher) {
-            return "松开收起通知中心"
+            return L("松开收起通知中心","Release to close Notification Center")
         }
         switch edge.action {
-        case .back: return "松开返回上一页"
+        case .back: return L("松开返回上一页","Release to go back")
         case .home where ProcessInfo.processInfo.systemUptime - edge.lastMotion < EdgeGesture.pause:
-            return "松开回主屏幕 · 停住可打开多任务"
-        case .home, .switcher: return "松开打开多任务"
-        case .previousApp, .nextApp: return "松开切换最近使用的 App"
-        case nil: return edge.path == .undecided ? nil : "继续滑动，或松开取消"
+            return L("松开回主屏幕 · 停住可打开多任务","Release for Home · Hold for App Switcher")
+        case .home, .switcher: return L("松开打开多任务","Release to open the App Switcher")
+        case .previousApp, .nextApp: return L("松开切换最近使用的 App","Release to switch to a recent app")
+        case nil: return edge.path == .undecided ? nil : L("继续滑动，或松开取消","Keep dragging, or release to cancel")
         }
     }
     private var buttons = 0
@@ -570,7 +570,7 @@ final class PreviewCanvas: NSView {
         background.setFill()
         bounds.intersection(dirtyRect).fill()
         guard let image, let context = NSGraphicsContext.current?.cgContext else {
-            let text = NSAttributedString(string: "等待设备画面", attributes: [.font: NSFont.systemFont(ofSize: 15, weight: .medium),
+            let text = NSAttributedString(string: L("等待设备画面","Waiting for the device's screen"), attributes: [.font: NSFont.systemFont(ofSize: 15, weight: .medium),
                                                                    .foregroundColor: NSColor(white: 0.72, alpha: 1)])
             text.draw(at: CGPoint(x: bounds.midX - text.size().width/2, y: bounds.midY - text.size().height/2))
             return
@@ -646,8 +646,8 @@ final class PreviewCanvas: NSView {
             ring.stroke()
             return
         }
-        let labels = ["key":"按键", "home":"主屏幕", "app_switcher":"App 切换器", "open_app":"打开 App"]
-        guard let label = item.type == "type" ? item.length.map({ "输入 \($0) 个字符" }) : labels[item.type] else { return }
+        let labels = ["key":L("按键","Key"), "home":L("主屏幕","Home"), "app_switcher":L("App 切换器","App Switcher"), "open_app":L("打开 App","Open App")]
+        guard let label = item.type == "type" ? item.length.map({ L("输入 \($0) 个字符","Type \($0) characters") }) : labels[item.type] else { return }
         let text = NSAttributedString(string: label, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold),
                                                                  .foregroundColor: NSColor.white])
         let pill = CGRect(x: rect.minX + 12, y: rect.minY + 12, width: text.size().width + 20, height: text.size().height + 12)

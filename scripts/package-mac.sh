@@ -28,6 +28,7 @@ fi
 /usr/bin/plutil -replace CFBundleURLTypes -json "[{\"CFBundleURLName\":\"$id\",\"CFBundleURLSchemes\":[\"$id\"]}]" "$contents/Info.plist"
 cp Resources/AppIcon.icns Resources/MenuBarTemplate*.png Resources/scroll-calibration.json \
     LICENSE Resources/Expat.txt "$res/"
+cp -R Resources/en.lproj Resources/zh-Hans.lproj "$res/"
 cp Sources/Client/app_runtime.py Sources/Client/mcp_server.py Sources/Client/textinput.py \
     Sources/Client/client_setup.py Sources/Client/clipboard.js "$res/Client/"
 cp Sources/Client/cli.py "$res/Client/deviceuse"
@@ -83,8 +84,9 @@ fi
 echo '正在生成安装盘…'
 mv "$app" "$job/image/"
 cp Resources/QuickStart.txt "$job/image/使用说明.txt"
+cp Resources/QuickStart.en.txt "$job/image/Quick Start.txt"
 chmod 755 "$job/image"
-chmod 644 "$job/image/使用说明.txt"
+chmod 644 "$job/image/使用说明.txt" "$job/image/Quick Start.txt"
 (umask 022; ln -s /Applications "$job/image/Applications")
 dmg=iPad-iPhone-Use-arm64.dmg
 hdiutil create -quiet -fs HFS+ -format UDZO -volname 'iPad & iPhone Use' -srcfolder "$job/image" "$job/$dmg"

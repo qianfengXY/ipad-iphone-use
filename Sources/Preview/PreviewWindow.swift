@@ -54,22 +54,22 @@ private final class PreviewBackground: NSView {
         case stop
     }
     var onRecordingAction: ((RecordingAction) -> Void)?
-    private let recordButton = NSButton(title:"录屏",target:nil,action:nil)
+    private let recordButton = NSButton(title:L("录屏","Record"),target:nil,action:nil)
     private var recordingDevice: String?
     private var recorderReady = false
     private var recordingPending = false
-    let modes = NSSegmentedControl(labels: ["仅操作时", "持续实时"], trackingMode: .selectOne, target: nil, action: nil)
-    let pin = NSButton(title: "置顶", target: nil, action: nil)
-    let directButton = NSButton(title: "直接操作", target: nil, action: nil)
-    private let backButton = NSButton(title:"返回",target:nil,action:nil)
-    private let homeButton = NSButton(title: "主屏幕", target: nil, action: nil)
-    private let switcherButton = NSButton(title:"多任务",target:nil,action:nil)
+    let modes = NSSegmentedControl(labels: [L("仅操作时","On Activity"), L("持续实时","Always Live")], trackingMode: .selectOne, target: nil, action: nil)
+    let pin = NSButton(title: L("置顶","Pin"), target: nil, action: nil)
+    let directButton = NSButton(title: L("直接操作","Direct Control"), target: nil, action: nil)
+    private let backButton = NSButton(title:L("返回","Back"),target:nil,action:nil)
+    private let homeButton = NSButton(title: L("主屏幕","Home"), target: nil, action: nil)
+    private let switcherButton = NSButton(title:L("多任务","Apps"),target:nil,action:nil)
     private let navigation = NSStackView()
     private var directNote: (text: String, until: Double)?
     var onDirectChange: ((Bool) -> Void)?
     private lazy var directControl = DirectControl(path:path) { [weak self] text in self?.directResult(text) }
     var directEnabled: Bool { directButton.state == .on }
-    let stateText = NSTextField(labelWithString: "连接守护进程…")
+    let stateText = NSTextField(labelWithString: L("连接守护进程…","Connecting to the device service…"))
     private let devicePicker = NSPopUpButton()
     private var deviceID: String?
     private var devices: [PreviewDevice] = []
@@ -91,34 +91,34 @@ private final class PreviewBackground: NSView {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1050, height: 706),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         super.init()
-        window.title = "iPad & iPhone Use · 控制台"
+        window.title = L("iPad & iPhone Use · 控制台","iPad & iPhone Use · Console")
         window.isReleasedWhenClosed = false
         window.contentMinSize = NSSize(width: 824, height: 385)
         window.delegate = self
         modes.selectedSegment = 0
         modes.target = self
         modes.action = #selector(modeChanged)
-        modes.setAccessibilityLabel("预览模式")
+        modes.setAccessibilityLabel(L("预览模式","Preview mode"))
         pin.setButtonType(.toggle)
         pin.bezelStyle = .rounded
         pin.image = NSImage(systemSymbolName: "pin", accessibilityDescription: nil)
         pin.imagePosition = .imageLeading
-        pin.toolTip = "让预览窗口保持在其他窗口上方"
+        pin.toolTip = L("让预览窗口保持在其他窗口上方","Keep this window on top of others")
         pin.target = self
         pin.action = #selector(pinChanged)
         directButton.setButtonType(.toggle)
         directButton.bezelStyle = .rounded
         directButton.image = NSImage(systemSymbolName: "cursorarrow.click", accessibilityDescription: nil)
         directButton.imagePosition = .imageLeading
-        directButton.toolTip = "开启后，在画面上点按、拖动、滚动和按键都会直接发到设备。供你自己或能操作 Mac 的 AI 使用。"
+        directButton.toolTip = L("开启后，在画面上点按、拖动、滚动和按键都会直接发到设备。供你自己或能操作 Mac 的 AI 使用。","When on, clicks, drags, scrolling and typing on the picture go straight to the device. For you, or for an AI that can use your Mac.")
         directButton.target = self
         directButton.action = #selector(directChanged)
         directButton.setContentCompressionResistancePriority(.required, for:.horizontal)
         navigation.spacing = 4
         for (button, icon, hint) in [
-            (backButton,"chevron.backward","返回上一页 · 从画面左边缘向右拖动，需 App 支持 ⌘["),
-            (homeButton,"house","回到主屏幕 · 从画面底边向上拖动后松开"),
-            (switcherButton,"rectangle.stack","多任务 · 从底边上拖，停住再松开。沿底边左右拖动可切换 App")
+            (backButton,"chevron.backward",L("返回上一页 · 从画面左边缘向右拖动，需 App 支持 ⌘[","Back · Drag right from the left edge. The app must support ⌘[")),
+            (homeButton,"house",L("回到主屏幕 · 从画面底边向上拖动后松开","Home · Drag up from the bottom edge and release")),
+            (switcherButton,"rectangle.stack",L("多任务 · 从底边上拖，停住再松开。沿底边左右拖动可切换 App","App Switcher · Drag up from the bottom edge, hold, then release. Drag along the bottom edge to switch apps"))
         ] {
             button.bezelStyle = .rounded
             button.image = NSImage(systemSymbolName:icon,accessibilityDescription:nil)
@@ -132,10 +132,10 @@ private final class PreviewBackground: NSView {
             navigation.addArrangedSubview(button)
         }
         navigation.isHidden = true
-        devicePicker.addItem(withTitle:"跟随当前设备")
+        devicePicker.addItem(withTitle:L("跟随当前设备","Follow Active Device"))
         devicePicker.target = self
         devicePicker.action = #selector(pickerChanged)
-        devicePicker.setAccessibilityLabel("预览设备")
+        devicePicker.setAccessibilityLabel(L("预览设备","Preview device"))
         devicePicker.setContentCompressionResistancePriority(.defaultLow, for:.horizontal)
         symbol.image = NSImage(systemSymbolName: "rectangle.on.rectangle", accessibilityDescription: nil)
         symbol.contentTintColor = .secondaryLabelColor
@@ -146,11 +146,11 @@ private final class PreviewBackground: NSView {
         statusDot.layer?.cornerRadius = 3.5
         statusDot.layer?.backgroundColor = NSColor.secondaryLabelColor.cgColor
         let spacer = NSView()
-        sidebarToggle.image = NSImage(systemSymbolName:"sidebar.left",accessibilityDescription:"切换侧边栏")
+        sidebarToggle.image = NSImage(systemSymbolName:"sidebar.left",accessibilityDescription:L("切换侧边栏","Toggle sidebar"))
         sidebarToggle.bezelStyle = .rounded
         sidebarToggle.target = self
         sidebarToggle.action = #selector(toggleSidebar)
-        sidebarToggle.toolTip = "显示或隐藏控制台侧边栏"
+        sidebarToggle.toolTip = L("显示或隐藏控制台侧边栏","Show or hide the sidebar")
         sidebar.choose = { [weak self] id in self?.choose(id) }
         sidebar.addDevice = { [weak self] in self?.addDevice() }
         recordButton.bezelStyle = .rounded
@@ -220,21 +220,21 @@ private final class PreviewBackground: NSView {
         recorderReady = ready
         recordingPending = busy
         let active = device != nil
-        let label = starting ? "准备录屏…" : (active ? "停止 " + elapsed : (cropped ? "录屏 · 裁切" : "录屏"))
+        let label = starting ? L("准备录屏…","Preparing…") : (active ? L("停止 ","Stop ") + elapsed : (cropped ? L("录屏 · 裁切","Record · Cropped") : L("录屏","Record")))
         recordButton.title = label
         recordButton.image = NSImage(systemSymbolName:active ? "stop.fill" : "record.circle",accessibilityDescription:nil)
         recordButton.contentTintColor = .systemRed
-        recordButton.setAccessibilityLabel(starting ? label : active ? "停止并保存录屏" : (cropped ? "录屏，裁掉顶部" : "录屏"))
+        recordButton.setAccessibilityLabel(starting ? label : active ? L("停止并保存录屏","Stop and save recording") : (cropped ? L("录屏，裁掉顶部","Record, top cropped") : L("录屏","Record")))
         if starting {
-            recordButton.toolTip = "正在连接设备并准备编码。看到计时后再开始操作。"
+            recordButton.toolTip = L("正在连接设备并准备编码。看到计时后再开始操作。","Connecting to the device and preparing. Wait for the timer before you start.")
         } else if active {
             let family = devices.first(where: { $0.id == device })?.type
-            let name = family == "ipad" ? "iPad" : (family == "iphone" ? "iPhone" : "原设备")
-            recordButton.toolTip = "停止并保存 " + name + " 录屏。切换预览不会更换录屏设备。"
+            let name = family == "ipad" ? "iPad" : (family == "iphone" ? "iPhone" : L("原设备","the original device"))
+            recordButton.toolTip = L("停止并保存 ","Stop and save the recording of ") + name + L(" 录屏。切换预览不会更换录屏设备。",". Switching the preview does not change which device is recorded.")
         } else {
             recordButton.toolTip = cropped
-                ? "录制当前设备，裁掉顶部 12%。可在菜单栏「录屏」中关闭裁切。"
-                : "录制当前设备的完整屏幕，包含状态栏和工具栏。录制前请注意隐藏通知。"
+                ? L("录制当前设备，裁掉顶部 12%。可在菜单栏「录屏」中关闭裁切。","Records the current device with the top 12% cropped. Turn cropping off in the menu bar under Record.")
+                : L("录制当前设备的完整屏幕，包含状态栏和工具栏。录制前请注意隐藏通知。","Records the current device's full screen, including the status bar. Hide notifications before you start.")
         }
         sidebar.setRecording(device:device)
         syncRecordButton()
@@ -308,7 +308,8 @@ private final class PreviewBackground: NSView {
         for button in [backButton,homeButton,switcherButton] {
             button.imagePosition = compact && button.image != nil ? .imageOnly : .imageLeading
         }
-        pin.imagePosition = directEnabled && compact ? .imageOnly : .imageLeading
+        // English titles are wider, so the pin keeps only its symbol in a narrow window.
+        pin.imagePosition = (directEnabled || !AppText.chinese) && compact ? .imageOnly : .imageLeading
     }
 
     private var canNavigate: Bool {
@@ -334,8 +335,8 @@ private final class PreviewBackground: NSView {
     // Events posted by another program carry its process ID. Hardware input carries none.
     private func sourceName(_ event: NSEvent?) -> String {
         let pid = pid_t(event?.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) ?? 0)
-        guard pid > 0, pid != getpid() else { return "本机鼠标键盘" }
-        let name = NSRunningApplication(processIdentifier:pid)?.localizedName ?? "其他程序"
+        guard pid > 0, pid != getpid() else { return L("本机鼠标键盘","Mac mouse and keyboard") }
+        let name = NSRunningApplication(processIdentifier:pid)?.localizedName ?? L("其他程序","Another app")
         return String(name.prefix(24))
     }
 
@@ -350,15 +351,15 @@ private final class PreviewBackground: NSView {
     }
 
     private func directResult(_ text: String?) {
-        directNote = text.map { ($0, ProcessInfo.processInfo.systemUptime + 4) }
+        directNote = text.map { (serviceText($0), ProcessInfo.processInfo.systemUptime + 4) }
         if directEnabled { showDirectState() }
     }
 
     private func showDirectState() {
         if let note = directNote, note.until > ProcessInfo.processInfo.systemUptime {
-            display("直接操作 · " + note.text, color: .systemRed)
-        } else if activity?.paused == true { display("控制已暂停",color:.systemOrange) }
-        else { display(canvas.gestureHint ?? "从黑边拖入 · 左侧返回 · 右侧左滑 · 顶部下拉 · 底部回主屏幕，停住看多任务",color:.systemTeal) }
+            display(L("直接操作 · ","Direct Control · ") + note.text, color: .systemRed)
+        } else if activity?.paused == true { display(L("控制已暂停","Paused"),color:.systemOrange) }
+        else { display(canvas.gestureHint ?? L("从黑边拖入 · 左侧返回 · 右侧左滑 · 顶部下拉 · 底部回主屏幕，停住看多任务","Drag in from an edge · Left: Back · Right: swipe left · Top: pull down · Bottom: Home (hold: apps)"),color:.systemTeal) }
     }
     @objc func modeChanged() { subscribe() }
 
@@ -367,7 +368,7 @@ private final class PreviewBackground: NSView {
         let connection = PreviewStream()
         stream = connection
         let live = modes.selectedSegment == 1
-        if live { display("持续取画面期间设备扬声器无声", color: .systemOrange) }
+        if live { display(L("持续取画面期间设备扬声器无声","Device speaker is silent while live"), color: .systemOrange) }
         let inbox = PreviewInbox()
         connection.start(path:path, continuous:live, device:deviceID, displayRate:live && !directEnabled,
                          update: { [weak self, weak connection] update in
@@ -406,7 +407,7 @@ private final class PreviewBackground: NSView {
         syncRecordButton()
         let id = deviceID ?? lastPacket?.deviceID ?? devices.first(where:{ $0.active == true })?.id
         let client = id.flatMap { activity?.displayClient(for:$0) }
-        let label = client.map { $0.phase == "recent" ? "最近操作 · " + $0.displayName : $0.title } ?? (activity == nil ? "正在连接…" : (activity?.paused == true ? "控制已暂停" : "当前空闲"))
+        let label = client.map { $0.phase == "recent" ? L("最近操作 · ","Last used by ") + $0.displayName : $0.title } ?? (activity == nil ? L("正在连接…","Connecting…") : (activity?.paused == true ? L("控制已暂停","Paused") : L("当前空闲","Idle")))
         if controller.stringValue != label {
             controller.stringValue = label
             controller.toolTip = label
@@ -434,15 +435,15 @@ private final class PreviewBackground: NSView {
         syncNavigation()
         switch p.state {
         case "ready" where directEnabled: showDirectState()
-        case "switching": display("正在切换目标设备…", color: .systemOrange)
+        case "switching": display(L("正在切换目标设备…","Switching device…"), color: .systemOrange)
         case "idle" where modes.selectedSegment == 0 && p.sessionRunning == false:
-            display("已暂停 · 设备声音已恢复", color: .secondaryLabelColor)
+            display(L("已暂停 · 设备声音已恢复","Paused · Device sound is back on"), color: .secondaryLabelColor)
         case "ready" where p.sessionRunning == true:
-            if modes.selectedSegment == 1 { display("持续取画面期间设备扬声器无声", color: .systemOrange) }
-            else { display("实时 · 操作结束后自动暂停", color: .systemTeal) }
+            if modes.selectedSegment == 1 { display(L("持续取画面期间设备扬声器无声","Device speaker is silent while live"), color: .systemOrange) }
+            else { display(L("实时 · 操作结束后自动暂停","Live · Pauses when activity stops"), color: .systemTeal) }
         default:
-            let text = p.state == "idle" ? "等待首帧…" : (p.message ?? "等待设备画面…")
-            display(modes.selectedSegment == 1 ? "持续取画面期间设备扬声器无声 · " + text : text, color: .systemOrange)
+            let text = p.state == "idle" ? L("等待首帧…","Waiting for the first frame…") : (p.message.map(serviceText) ?? L("等待设备画面…","Waiting for the device's screen…"))
+            display(modes.selectedSegment == 1 ? L("持续取画面期间设备扬声器无声 · ","Device speaker is silent while live · ") + text : text, color: .systemOrange)
         }
     }
 
@@ -456,14 +457,14 @@ private final class PreviewBackground: NSView {
         if devices != rows {
             devices = rows
             devicePicker.removeAllItems()
-            devicePicker.addItem(withTitle:"跟随当前设备")
+            devicePicker.addItem(withTitle:L("跟随当前设备","Follow Active Device"))
             for row in rows {
                 devicePicker.addItem(withTitle:deviceLabel(row))
                 devicePicker.lastItem?.representedObject = row.id
             }
             if let id = deviceID {
                 if !rows.contains(where: { $0.id == id }) {
-                    devicePicker.addItem(withTitle:"已移除设备")
+                    devicePicker.addItem(withTitle:L("已移除设备","Removed device"))
                     devicePicker.lastItem?.representedObject = id
                 }
                 devicePicker.selectItem(at: devicePicker.indexOfItem(withRepresentedObject:id))
@@ -494,26 +495,26 @@ private final class PreviewBackground: NSView {
     @objc private func selectItem(_ item: NSMenuItem) { choose(item.representedObject as? String) }
 
     func makeDeviceMenu() -> NSMenu {
-        let menu = NSMenu(title:"设备")
+        let menu = NSMenu(title:L("设备","Devices"))
         menu.delegate = self
         return menu
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        let follow = menu.addItem(withTitle:"跟随当前设备",action:#selector(selectItem(_:)),keyEquivalent:"")
+        let follow = menu.addItem(withTitle:L("跟随当前设备","Follow Active Device"),action:#selector(selectItem(_:)),keyEquivalent:"")
         follow.target = self
         follow.state = deviceID == nil ? .on : .off
         for row in devices {
-            let client = activity?.displayClient(for:row.id)?.title ?? (activity == nil ? row.owner : nil)
-            let label = deviceLabel(row) + " · " + (client ?? "空闲")
+            let client = activity?.displayClient(for:row.id)?.title ?? (activity == nil ? row.owner.map(serviceText) : nil)
+            let label = deviceLabel(row) + " · " + (client ?? L("空闲","Idle"))
             let item = menu.addItem(withTitle:label,action:#selector(selectItem(_:)),keyEquivalent:"")
             item.target = self
             item.representedObject = row.id
             item.state = row.id == deviceID ? .on : .off
         }
         menu.addItem(.separator())
-        let add = menu.addItem(withTitle:"添加设备…",action:#selector(addDevice),keyEquivalent:"")
+        let add = menu.addItem(withTitle:L("添加设备…","Add Device…"),action:#selector(addDevice),keyEquivalent:"")
         add.target = addingDevice ? nil : self
         add.isEnabled = !addingDevice
     }
@@ -530,7 +531,7 @@ private final class PreviewBackground: NSView {
                 DispatchQueue.main.async { [weak self] in
                     self?.finishAdding()
                     let alert = NSAlert()
-                    alert.messageText = "添加设备"
+                    alert.messageText = L("添加设备","Add Device")
                     alert.informativeText = [error.localizedDescription, failureHint].compactMap { $0 }.joined(separator:"\n")
                     alert.runModal()
                 }
@@ -546,7 +547,7 @@ private final class PreviewBackground: NSView {
 
     /// A name taken from the system pairing was not read from the wired device: the user checks it.
     static func suggestionNote(_ source: String?) -> String {
-        source == "bluetooth_pairing" ? "此名称来自系统蓝牙配对记录（这台 Mac 唯一配对的手机），不是从设备画面读到的。请核对它是否就是插着线的这部。" : ""
+        source == "bluetooth_pairing" ? L("此名称来自系统蓝牙配对记录（这台 Mac 唯一配对的手机），不是从设备画面读到的。请核对它是否就是插着线的这部。","This name comes from the Mac's Bluetooth pairings (the only phone paired with this Mac), not from the device's screen. Check that it is the phone you have plugged in.") : ""
     }
 
     private func showSuggestionSource(_ source: String?) {
@@ -564,11 +565,11 @@ private final class PreviewBackground: NSView {
     private func showRegistrationProgress() {
         let panel = NSPanel(contentRect:NSRect(x:0,y:0,width:390,height:80),
                             styleMask:[.titled],backing:.buffered,defer:false)
-        panel.title = "正在连接并标定"
+        panel.title = L("正在连接并标定","Connecting and Calibrating")
         let spinner = NSProgressIndicator(frame:NSRect(x:24,y:27,width:26,height:26))
         spinner.style = .spinning
         spinner.startAnimation(nil)
-        let text = NSTextField(labelWithString:"请保持设备解锁，标定期间会短暂打开 Safari。")
+        let text = NSTextField(labelWithString:L("请保持设备解锁，标定期间会短暂打开 Safari。","Keep it unlocked. Safari will open briefly."))
         text.frame = NSRect(x:66,y:29,width:315,height:22)
         panel.contentView?.addSubview(spinner)
         panel.contentView?.addSubview(text)
@@ -582,11 +583,11 @@ private final class PreviewBackground: NSView {
         addingDevice = true
         NSApp.activate()
         let alert = NSAlert()
-        alert.messageText = "连接要添加的设备"
-        alert.informativeText = "用数据线连接并解锁设备，按提示点「信任」。若使用 iPhone，请在「设置 → 辅助功能 → 触控」打开「辅助触控」。\n\n首次使用请先配对蓝牙。已与这台 Mac 配对的设备可以直接继续。"
-        if pairingGuide != nil { alert.addButton(withTitle:"开始配对") }
-        alert.addButton(withTitle:"已配对，继续")
-        alert.addButton(withTitle:"取消")
+        alert.messageText = L("连接要添加的设备","Connect the device you want to add")
+        alert.informativeText = L("用数据线连接并解锁设备，按提示点「信任」。若使用 iPhone，请在「设置 → 辅助功能 → 触控」打开「辅助触控」。\n\n首次使用请先配对蓝牙。已与这台 Mac 配对的设备可以直接继续。","Connect the device with a data cable, unlock it and tap Trust if asked. On iPhone, also turn on Settings → Accessibility → Touch → AssistiveTouch.\n\nIf this is the first time, pair over Bluetooth first. If the device is already paired with this Mac, you can continue.")
+        if pairingGuide != nil { alert.addButton(withTitle:L("开始配对","Start Pairing")) }
+        alert.addButton(withTitle:L("已配对，继续","Already Paired, Continue"))
+        alert.addButton(withTitle:L("取消","Cancel"))
         let button = alert.runModal()
         if let guide = pairingGuide {
             if button == .alertFirstButtonReturn {
@@ -599,18 +600,18 @@ private final class PreviewBackground: NSView {
             guard !rows.isEmpty else {
                 self.addingDevice = false
                 let empty = NSAlert()
-                empty.messageText = "未发现可登记的有线设备"
-                empty.informativeText = "请检查数据线与“信任”后再试。"
+                empty.messageText = L("未发现可登记的有线设备","No connected device found")
+                empty.informativeText = L("请检查数据线与“信任”后再试。","Check the cable, make sure you tapped Trust, and try again.")
                 empty.runModal()
                 return
             }
             let choice = NSAlert()
-            choice.messageText = "登记已配对设备"
-            choice.informativeText = "核对设备名称。不一致时请填入「设置 → 通用 → 关于本机」里的名称。标定会短暂打开 Safari，请保持设备解锁。"
+            choice.messageText = L("登记已配对设备","Register a paired device")
+            choice.informativeText = L("核对设备名称。不一致时请填入「设置 → 通用 → 关于本机」里的名称。标定会短暂打开 Safari，请保持设备解锁。","Check the device name. If it's different, enter the name shown in Settings → General → About. Calibration opens Safari briefly, so keep the device unlocked.")
             let pick = NSPopUpButton()
             for (index,row) in rows.enumerated() {
                 let suggestion = row["suggestedName"] ?? ""
-                let label = suggestion.isEmpty ? row["name"] ?? "设备" : suggestion
+                let label = suggestion.isEmpty ? row["name"] ?? L("设备","Device") : suggestion
                 pick.addItem(withTitle:"\(index+1). " + label)
                 pick.lastItem?.representedObject = row
             }
@@ -624,21 +625,21 @@ private final class PreviewBackground: NSView {
             self.showSuggestionSource(rows[0]["suggestedSource"])
             pick.target = self
             pick.action = #selector(self.selectedCandidate(_:))
-            name.placeholderString = "设备名称"
+            name.placeholderString = L("设备名称","Device name")
             let controls = NSStackView(views:rows.count > 1 ? [pick,name,source] : [name,source])
             controls.orientation = .vertical
             controls.alignment = .leading
             controls.frame.size = NSSize(width:320,height:source.isHidden ? 62 : 104)
             name.widthAnchor.constraint(equalToConstant:310).isActive = true
             choice.accessoryView = controls
-            choice.addButton(withTitle:"登记并标定")
-            choice.addButton(withTitle:"取消")
+            choice.addButton(withTitle:L("登记并标定","Register and Calibrate"))
+            choice.addButton(withTitle:L("取消","Cancel"))
             choice.window.initialFirstResponder = name
             while true {
                 guard choice.runModal() == .alertFirstButtonReturn,
                       rows.indices.contains(pick.indexOfSelectedItem) else { self.finishAdding(); return }
                 if !name.stringValue.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty { break }
-                choice.informativeText = "请填写「设置 → 通用 → 关于本机」里的设备名称。"
+                choice.informativeText = L("请填写「设置 → 通用 → 关于本机」里的设备名称。","Enter the device name shown in Settings → General → About.")
             }
             self.showRegistrationProgress()
             let row = rows[pick.indexOfSelectedItem]
@@ -646,14 +647,14 @@ private final class PreviewBackground: NSView {
                 guard let id = result["id"] as? String else { self.finishAdding(); return }
                 self.command("device_tool", ["device":id, "tool":"calibrate", "arguments":["only":"all"]],
                              startInput:result["bootstrap"] as? Bool == true,
-                             failureHint:"设备已登记。请检查蓝牙连接并保持设备解锁，再从菜单栏选择「添加设备… → 已配对，继续」重新标定。") { _ in
+                             failureHint:L("设备已登记。请检查蓝牙连接并保持设备解锁，再从菜单栏选择「添加设备… → 已配对，继续」重新标定。","The device is registered. Check its Bluetooth connection and keep it unlocked, then choose Add Device… → Already Paired, Continue from the menu bar to calibrate again.")) { _ in
                     self.finishAdding()
                     self.choose(id)
                     if self.pairingGuide != nil {
                         let done = NSAlert()
-                        done.messageText = "设备已就绪"
-                        done.informativeText = "现在可以在菜单栏选择「接入 AI 客户端」，连接 Codex 或 Claude Desktop。"
-                        done.addButton(withTitle:"好")
+                        done.messageText = L("设备已就绪","Your device is ready")
+                        done.informativeText = L("现在可以在菜单栏选择「接入 AI 客户端」，连接 Codex 或 Claude Desktop。","Now choose Connect AI Client from the menu bar to connect Codex or Claude Desktop.")
+                        done.addButton(withTitle:L("好","OK"))
                         done.runModal()
                     }
                 }

@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
-	<string>zh_CN</string>
+	<string>en</string>
 	<key>CFBundleDisplayName</key>
 	<string>iPad &amp; iPhone Use</string>
 	<key>CFBundleExecutable</key>
@@ -27,11 +27,11 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>使用已配对的蓝牙键盘和指针通道控制你选中的 iPad 或 iPhone。</string>
+	<string>Uses the paired Bluetooth keyboard and pointer to control the iPad or iPhone you choose.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>在你打开「录制设备声音」后，把所连 iPad 或 iPhone 播放的声音录进录屏。不使用 Mac 的麦克风。</string>
+	<string>Records the sound playing on the connected iPad or iPhone after you turn on Record Device Audio. The Mac’s microphone is not used.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>读取通过数据线连接、已信任的 iPad 或 iPhone 屏幕，用于截图、文字识别和预览。</string>
+	<string>Reads the screen of a trusted iPad or iPhone connected by cable, for screenshots, text recognition and preview.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSPrincipalClass</key>

@@ -39,14 +39,14 @@ import ServiceManagement
     func applicationDidFinishLaunching(_ notification: Notification) {
         item = NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
         if let image = menuBarImage() { item.button?.image = image }
-        else { item.button?.title = "设备" }
+        else { item.button?.title = L("设备","Devices") }
         item.button?.toolTip = "iPad & iPhone Use"
         menu.delegate = self
         item.menu = menu
         if portable {
             let volume = try? install.bundle.resourceValues(forKeys:[.volumeIsReadOnlyKey])
             if volume?.volumeIsReadOnly == true || install.bundle.path.contains("/AppTranslocation/") {
-                notice("请先将应用拖入「应用程序」","从「应用程序」文件夹打开 iPad & iPhone Use，再接入 AI 客户端。这样弹出安装盘后，客户端仍能找到应用。")
+                notice(L("请先将应用拖入「应用程序」","Move the app to Applications first"),L("从「应用程序」文件夹打开 iPad & iPhone Use，再接入 AI 客户端。这样弹出安装盘后，客户端仍能找到应用。","Open iPad & iPhone Use from the Applications folder before connecting an AI client. That way the client can still find the app after you eject the disk image."))
                 NSApp.terminate(nil)
                 return
             }
@@ -61,7 +61,7 @@ import ServiceManagement
         }
         if install.activated {
             if permissionsReady { startServices() }
-            else { note = "设备权限尚未就绪" }
+            else { note = L("设备权限尚未就绪","Permissions needed") }
         }
         render()
         if portable && (!install.activated || !permissionsReady) {
@@ -95,25 +95,25 @@ import ServiceManagement
         guard !workers.running, central == nil, !cameraRequestPending else { return }
         do {
             guard try !AppInstallation.legacyIsRunning() else {
-                throw AppFailure("旧版设备服务仍在运行。请先退出旧服务，保留原配对后再启用。")
+                throw AppFailure(L("旧版设备服务仍在运行。请先退出旧服务，保留原配对后再启用。","The old device service is still running. Quit it and keep the existing pairing, then try again."))
             }
             guard !FileManager.default.fileExists(atPath:install.support.appendingPathComponent(".import-pending").path) else {
-                throw AppFailure("设备资料尚在导入。请完成导入后再启用。")
+                throw AppFailure(L("设备资料尚在导入。请完成导入后再启用。","Device data is still being imported. Try again when it finishes."))
             }
-        } catch { notice("暂时无法启用",error.localizedDescription); return }
+        } catch { notice(L("暂时无法启用","Could not enable yet"),error.localizedDescription); return }
         NSApp.activate()
         let alert = NSAlert()
-        alert.messageText = "连接你的 iPad 或 iPhone"
-        alert.informativeText = "用数据线连接并解锁设备，出现提示时点「信任」。\n\n接下来请允许蓝牙和摄像头权限。蓝牙用于键盘和指针，摄像头权限用于读取 USB 屏幕画面。手机和平板上无需安装应用。\n\n稍后也可以从 Mac 菜单栏继续设置。"
-        alert.addButton(withTitle:"启用设备服务")
-        alert.addButton(withTitle:"稍后")
+        alert.messageText = L("连接你的 iPad 或 iPhone","Connect your iPad or iPhone")
+        alert.informativeText = L("用数据线连接并解锁设备，出现提示时点「信任」。\n\n接下来请允许蓝牙和摄像头权限。蓝牙用于键盘和指针，摄像头权限用于读取 USB 屏幕画面。手机和平板上无需安装应用。\n\n稍后也可以从 Mac 菜单栏继续设置。","Connect your device with a data cable, unlock it and tap Trust if asked.\n\nNext, allow Bluetooth and Camera access. Bluetooth provides the keyboard and pointer. Camera access is how macOS lets the app read the device's screen over USB. Nothing needs to be installed on the device.\n\nYou can also finish setup later from the Mac menu bar.")
+        alert.addButton(withTitle:L("启用设备服务","Enable Device Service"))
+        alert.addButton(withTitle:L("稍后","Later"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         switch CBManager.authorization {
         case .allowedAlways: requestCamera()
         case .notDetermined:
-            note = "等待蓝牙权限"
+            note = L("等待蓝牙权限","Waiting for Bluetooth access")
             central = CBCentralManager(delegate:self,queue:.main,options:[CBCentralManagerOptionShowPowerAlertKey:false])
-        default: permissionHelp("蓝牙")
+        default: permissionHelp(L("蓝牙","Bluetooth"))
         }
     }
 
@@ -121,43 +121,45 @@ import ServiceManagement
         guard central === manager, CBManager.authorization != .notDetermined else { return }
         central = nil
         if CBManager.authorization == .allowedAlways { requestCamera() }
-        else { permissionHelp("蓝牙") }
+        else { permissionHelp(L("蓝牙","Bluetooth")) }
     }
 
     private func requestCamera() {
         if AVCaptureDevice.authorizationStatus(for:.video) == .authorized { finishEnable(); return }
-        guard AVCaptureDevice.authorizationStatus(for:.video) == .notDetermined else { permissionHelp("摄像头"); return }
+        guard AVCaptureDevice.authorizationStatus(for:.video) == .notDetermined else { permissionHelp(L("摄像头","Camera")); return }
         cameraRequestPending = true
-        note = "等待摄像头权限"
+        note = L("等待摄像头权限","Waiting for Camera access")
         AVCaptureDevice.requestAccess(for:.video) { allowed in
             DispatchQueue.main.async {
                 self.cameraRequestPending = false
-                if allowed { self.finishEnable() } else { self.permissionHelp("摄像头") }
+                if allowed { self.finishEnable() } else { self.permissionHelp(L("摄像头","Camera")) }
             }
         }
     }
 
     private func finishEnable() {
         do {
-            guard try !AppInstallation.legacyIsRunning() else { throw AppFailure("旧版设备服务仍在运行。") }
+            guard try !AppInstallation.legacyIsRunning() else { throw AppFailure(L("旧版设备服务仍在运行。","The old device service is still running.")) }
             try install.activate()
             connectOnReady = portable
             retrySetupUntil = ProcessInfo.processInfo.systemUptime + 20
             startServices()
-            if let note { notice("服务未启动",note) }
-        } catch { notice("启用失败",error.localizedDescription) }
+            if let note { notice(L("服务未启动","The service did not start"),note) }
+        } catch { notice(L("启用失败","Could not enable"),error.localizedDescription) }
     }
 
     private func permissionHelp(_ name: String) {
-        note = "等待" + name + "权限"
-        notice("请允许" + name + "权限","在“系统设置 → 隐私与安全性 → " + name + "”中允许 iPad & iPhone Use，然后再次选择“启用设备服务”。")
+        note = L("等待" + name + "权限","Waiting for " + name + " access")
+        notice(L("请允许" + name + "权限","Allow " + name + " access"),
+               L("在“系统设置 → 隐私与安全性 → " + name + "”中允许 iPad & iPhone Use，然后再次选择“启用设备服务”。",
+                 "Allow iPad & iPhone Use in System Settings → Privacy & Security → " + name + ", then choose Enable Device Service again."))
     }
 
     private func notice(_ title: String, _ detail: String) {
         let message = NSAlert()
         message.messageText = title
         message.informativeText = detail
-        message.addButton(withTitle:"好")
+        message.addButton(withTitle:L("好","OK"))
         NSApp.activate()
         message.runModal()
     }
@@ -205,23 +207,23 @@ import ServiceManagement
         guard workers.running else { return [note ?? workers.message] }
         var titles: [String] = []
         if let active = rows.first(where:{ $0["active"] as? Bool == true }) {
-            let name = active["name"] as? String ?? "设备"
-            let usb = active["wired"] as? Bool == true ? "USB 已连接" : "USB 未连接"
-            let hid = connected.map { $0 ? "输入已连接" : "输入未连接" } ?? "正在核对输入连接"
-            titles.append("当前设备 · " + name)
+            let name = active["name"] as? String ?? L("设备","Device")
+            let usb = active["wired"] as? Bool == true ? L("USB 已连接","USB connected") : L("USB 未连接","USB not connected")
+            let hid = connected.map { $0 ? L("输入已连接","Input connected") : L("输入未连接","Input not connected") } ?? L("正在核对输入连接","Checking input")
+            titles.append(L("当前设备 · ","Current device · ") + name)
             titles.append(usb + " · " + hid)
         } else { titles.append(note ?? workers.message) }
         // Use the preview's current activity on first open, before the menu query completes.
         let latest = preview?.activity ?? activity
         for row in rows {
             let client = (row["id"] as? String).flatMap { latest?.displayClient(for:$0) }
-            let state = client?.modeTitle ?? (latest == nil ? row["owner"] as? String : nil) ?? "空闲"
-            titles.append((row["name"] as? String ?? "设备") + " · " + state)
+            let state = client?.modeTitle ?? (latest == nil ? (row["owner"] as? String).map(serviceText) : nil) ?? L("空闲","Idle")
+            titles.append((row["name"] as? String ?? L("设备","Device")) + " · " + state)
         }
         return titles
     }
 
-    private var pauseTitle: String { draining ? "正在暂停…" : (paused ? "恢复控制" : "暂停控制") }
+    private var pauseTitle: String { draining ? L("正在暂停…","Pausing…") : (paused ? L("恢复控制","Resume Control") : L("暂停控制","Pause Control")) }
 
     // Leave the actions and submenus intact while tracking.
     private func updateVisibleStatus() {
@@ -250,15 +252,15 @@ import ServiceManagement
         pauseItem = nil
         if workers.running {
             menu.addItem(.separator())
-            let mac = menu.addItem(withTitle:"Mac 控制",action:nil,keyEquivalent:"")
+            let mac = menu.addItem(withTitle:L("Mac 控制","Mac Control"),action:nil,keyEquivalent:"")
             mac.image = NSImage(systemSymbolName:"desktopcomputer",accessibilityDescription:nil)
             mac.submenu = macControl.makeMenu()
             mac.isEnabled = true
-            if !install.isolated { action("添加设备…",#selector(addDevice)) }
+            if !install.isolated { action(L("添加设备…","Add Device…"),#selector(addDevice)) }
             // Direct control is switched on the console's own toolbar.
-            action("控制台",#selector(showPreview))
+            action(L("控制台","Console"),#selector(showPreview))
             if let preview {
-                let devices = menu.addItem(withTitle:"设备",action:nil,keyEquivalent:"")
+                let devices = menu.addItem(withTitle:L("设备","Devices"),action:nil,keyEquivalent:"")
                 devices.submenu = preview.makeDeviceMenu()
                 devices.isEnabled = true
             }
@@ -268,19 +270,19 @@ import ServiceManagement
             recording.isEnabled = true
             pauseItem = action(pauseTitle,#selector(togglePause),enabled:!draining)
         } else {
-            action("启用设备服务…",#selector(enable),enabled:central == nil && !cameraRequestPending)
+            action(L("启用设备服务…","Enable Device Service…"),#selector(enable),enabled:central == nil && !cameraRequestPending)
         }
         menu.addItem(.separator())
         if portable && !install.isolated {
-            let setup = menu.addItem(withTitle:"接入 AI 客户端",action:nil,keyEquivalent:"")
+            let setup = menu.addItem(withTitle:L("接入 AI 客户端","Connect AI Client"),action:nil,keyEquivalent:"")
             setup.submenu = clients.makeMenu()
             setup.isEnabled = true
             menu.addItem(.separator())
         }
         let login = loginItem.status()
-        action("登录时启动",#selector(toggleLogin)).state = login == .enabled ? .on : (login == .requiresApproval ? .mixed : .off)
-        if login == .requiresApproval { action("打开登录项设置…",#selector(openLoginSettings)) }
-        action("退出",#selector(quit)).keyEquivalent = "q"
+        action(L("登录时启动","Open at Login"),#selector(toggleLogin)).state = login == .enabled ? .on : (login == .requiresApproval ? .mixed : .off)
+        if login == .requiresApproval { action(L("打开登录项设置…","Open Login Items Settings…"),#selector(openLoginSettings)) }
+        action(L("退出","Quit"),#selector(quit)).keyEquivalent = "q"
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) { render() }
@@ -334,13 +336,13 @@ import ServiceManagement
                     self.connected = nil
                     self.activity = nil
                     self.rows = []
-                    self.note = "等待设备服务"
+                    self.note = L("等待设备服务","Waiting for the device service")
                     if self.connectOnReady {
                         if ProcessInfo.processInfo.systemUptime < self.retrySetupUntil {
                             DispatchQueue.main.asyncAfter(deadline:.now() + 0.5) { [weak self] in self?.refresh() }
                         } else {
                             self.connectOnReady = false
-                            self.notice("服务还没有就绪","请稍后在菜单栏中选择「添加设备…」。")
+                            self.notice(L("服务还没有就绪","The service isn't ready yet"),L("请稍后在菜单栏中选择「添加设备…」。","Wait a moment, then choose Add Device… from the menu bar."))
                         }
                     }
                     self.updateVisibleStatus()
@@ -354,7 +356,7 @@ import ServiceManagement
             do {
                 _ = try PreviewStream.command(op,args:[:],path:"ipadused.sock",timeoutSeconds:5)
                 DispatchQueue.main.async { self.refresh() }
-            } catch { DispatchQueue.main.async { self.notice("控制状态未确认",error.localizedDescription) } }
+            } catch { DispatchQueue.main.async { self.notice(L("控制状态未确认","Could not confirm the control state"),error.localizedDescription) } }
         }
     }
     @objc private func openLoginSettings() { SMAppService.openSystemSettingsLoginItems() }
@@ -362,7 +364,7 @@ import ServiceManagement
         do {
             try loginItem.toggle()
             render()
-        } catch { notice("登录项未能更新",error.localizedDescription) }
+        } catch { notice(L("登录项未能更新","Could not update the login item"),error.localizedDescription) }
     }
     @objc private func quit() { NSApp.terminate(nil) }
 }

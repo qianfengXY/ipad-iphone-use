@@ -10,7 +10,7 @@ import Foundation
     }
 
     func makeMenu() -> NSMenu {
-        let menu = NSMenu(title:"接入 AI 客户端")
+        let menu = NSMenu(title:L("接入 AI 客户端","Connect AI Client"))
         menu.autoenablesItems = false
         func add(_ title: String, _ key: String, copy: Bool = false) {
             let item = menu.addItem(withTitle:title, action:#selector(connect(_:)), keyEquivalent:"")
@@ -19,13 +19,13 @@ import Foundation
             item.target = self
             item.isEnabled = !busy
         }
-        add("接入 Codex…", "codex")
-        add("接入 Claude Desktop…", "claude")
+        add(L("接入 Codex…","Connect Codex…"), "codex")
+        add(L("接入 Claude Desktop…","Connect Claude Desktop…"), "claude")
         menu.addItem(.separator())
-        add("复制 Codex 配置", "codex", copy:true)
-        add("复制通用 MCP 配置（JSON）", "json", copy:true)
-        add("复制 Antigravity 配置", "antigravity", copy:true)
-        add("复制 DSH（DeepSeek Harness）配置", "dsh", copy:true)
+        add(L("复制 Codex 配置","Copy Codex Configuration"), "codex", copy:true)
+        add(L("复制通用 MCP 配置（JSON）","Copy MCP Configuration (JSON)"), "json", copy:true)
+        add(L("复制 Antigravity 配置","Copy Antigravity Configuration"), "antigravity", copy:true)
+        add(L("复制 DSH（DeepSeek Harness）配置","Copy DSH (DeepSeek Harness) Configuration"), "dsh", copy:true)
         return menu
     }
 
@@ -33,7 +33,7 @@ import Foundation
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = body
-        alert.addButton(withTitle:"好")
+        alert.addButton(withTitle:L("好","OK"))
         NSApp.activate()
         alert.runModal()
     }
@@ -51,21 +51,21 @@ import Foundation
 
     private func confirm(_ key: String, reply: String) {
         guard let info = try? JSONDecoder().decode(Inspection.self,from:Data(reply.utf8)) else {
-            notice("未能检查客户端配置","请重试或使用复制配置。")
+            notice(L("未能检查客户端配置","Could not check the client's configuration"),L("请重试或使用复制配置。","Try again, or copy the configuration instead."))
             return
         }
         let name = key == "codex" ? "Codex" : "Claude Desktop"
         if info.state == .configured {
-            notice("\(name) 已接入",info.message)
+            notice(L("\(name) 已接入","\(name) is connected"),info.message)
             return
         }
         let legacy = info.state == .legacy
         let alert = NSAlert()
-        alert.messageText = legacy ? "\(name) 已用旧名称接入" : "允许 \(name) 使用 deviceuse？"
-        alert.informativeText = info.message + "\n\n接入后，\(name) 可以通过 MCP 读取设备画面、点击和输入。请只向可信的 AI 会话开放这些工具。"
+        alert.messageText = legacy ? L("\(name) 已用旧名称接入","\(name) is connected under the old name") : L("允许 \(name) 使用 deviceuse？","Allow \(name) to use deviceuse?")
+        alert.informativeText = info.message + L("\n\n接入后，\(name) 可以通过 MCP 读取设备画面、点击和输入。请只向可信的 AI 会话开放这些工具。","\n\nOnce connected, \(name) can see your device's screen, tap and type through MCP. Only allow this in AI chats you trust.")
         // Keep the old entry by default. Adding a second entry requires an explicit choice.
-        alert.addButton(withTitle:legacy ? "继续使用 ipaduse" : "接入 deviceuse")
-        alert.addButton(withTitle:legacy ? "新增 deviceuse" : "取消")
+        alert.addButton(withTitle:legacy ? L("继续使用 ipaduse","Keep Using ipaduse") : L("接入 deviceuse","Connect deviceuse"))
+        alert.addButton(withTitle:legacy ? L("新增 deviceuse","Add deviceuse") : L("取消","Cancel"))
         NSApp.activate()
         let choice = alert.runModal()
         guard choice == (legacy ? .alertSecondButtonReturn : .alertFirstButtonReturn) else { return }
@@ -80,6 +80,8 @@ import Foundation
             let pipe = Pipe()
             process.executableURL = cli
             process.arguments = ["setup",key] + [option].compactMap { $0 }
+            process.environment = ProcessInfo.processInfo.environment.merging(
+                ["DEVICEUSE_LANGUAGE":AppText.chinese ? "zh" : "en"]) { _,new in new }
             process.standardInput = FileHandle.nullDevice
             process.standardOutput = pipe
             process.standardError = pipe
@@ -92,7 +94,7 @@ import Foundation
                 DispatchQueue.main.async {
                     self.busy = false
                     guard ok, !reply.isEmpty else {
-                        self.notice("未能配置客户端", reply.isEmpty ? "请检查安装位置或使用复制配置。" : reply)
+                        self.notice(L("未能配置客户端","Could not set up the client"), reply.isEmpty ? L("请检查安装位置或使用复制配置。","Check where the client is installed, or copy the configuration instead.") : reply)
                         return
                     }
                     if option == "--check" {
@@ -100,13 +102,13 @@ import Foundation
                     } else if option == "--print" {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(reply,forType:.string)
-                        self.notice("配置已复制","把 deviceuse 条目加入客户端配置，保存后重启客户端。已有的 ipaduse 仍可用。同时启用两个名称可能重复加载工具，确认新名称可用后可自行删除旧条目。")
-                    } else { self.notice("客户端接入",reply) }
+                        self.notice(L("配置已复制","Configuration copied"),L("把 deviceuse 条目加入客户端配置，保存后重启客户端。已有的 ipaduse 仍可用。同时启用两个名称可能重复加载工具，确认新名称可用后可自行删除旧条目。","Add the deviceuse entry to your client's configuration, save it and restart the client. An existing ipaduse entry still works. Keeping both may load the same tools twice, so you can delete the old entry once the new one works."))
+                    } else { self.notice(L("客户端接入","Connect AI Client"),reply) }
                 }
             } catch {
                 DispatchQueue.main.async {
                     self.busy = false
-                    self.notice("无法打开配置工具",error.localizedDescription)
+                    self.notice(L("无法打开配置工具","Could not open the setup tool"),error.localizedDescription)
                 }
             }
         }

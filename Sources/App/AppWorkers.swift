@@ -15,7 +15,7 @@ import Foundation
     private let recovery: RecoveryCheck
     private let checkLegacy: () throws -> Bool
     private let uptime: () -> Double
-    private(set) var message = "等待启用"
+    private(set) var message = L("等待启用","Not enabled yet")
     var running: Bool { operating }
 
     init(_ installation: AppInstallation, checkLegacy: @escaping () throws -> Bool = AppInstallation.legacyIsRunning,
@@ -28,14 +28,14 @@ import Foundation
 
     func start() throws {
         guard !operating else { return }
-        guard installation.activated else { throw AppFailure("请先在设备菜单启用新应用。") }
-        guard try !checkLegacy() else { throw AppFailure("旧服务仍在运行。请在约定的切换时间退出旧服务后再启用。") }
+        guard installation.activated else { throw AppFailure(L("请先在设备菜单启用新应用。","Enable the new app from its menu first.")) }
+        guard try !checkLegacy() else { throw AppFailure(L("旧服务仍在运行。请在约定的切换时间退出旧服务后再启用。","The old service is still running. Quit it, then enable this app.")) }
         try installation.prepare()
         let fd = open(installation.run.appendingPathComponent("application.lock").path,O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC,0o600)
-        guard fd >= 0 else { throw AppFailure("无法打开应用运行锁。") }
+        guard fd >= 0 else { throw AppFailure(L("无法打开应用运行锁。","Could not open the app's run lock.")) }
         guard flock(fd,LOCK_EX | LOCK_NB) == 0 else {
             close(fd)
-            throw AppFailure("已有一个新应用在提供设备服务。")
+            throw AppFailure(L("已有一个新应用在提供设备服务。","Another copy of the app is already running the device service."))
         }
         ownerFD = fd
         operating = true
@@ -73,14 +73,14 @@ import Foundation
                 lastConflictCheck = now
                 if try checkLegacy() {
                     stop()
-                    message = "旧服务正在运行，已暂停新应用的设备服务。"
+                    message = L("旧服务正在运行，已暂停新应用的设备服务。","The old service is running, so this app's device service is paused.")
                     return
                 }
             }
             try maintain("capture",arguments:["daemon"],now:now)
-            if installation.isolated { message = "Mac 独立验证版"; return }
+            if installation.isolated { message = L("Mac 独立验证版","Mac test build"); return }
             guard FileManager.default.fileExists(atPath:installation.run.appendingPathComponent("peer.json").path) else {
-                message = "等待登记设备"
+                message = L("等待登记设备","No devices added yet")
                 return
             }
             try maintain("publisher",arguments:["input"],now:now)
@@ -91,7 +91,7 @@ import Foundation
                writer.isRunning, publisher.isRunning {
                 recovery.schedule(writer:writer.processIdentifier, publisher:publisher.processIdentifier)
             }
-            message = "服务已启动"
+            message = L("服务已启动","Service running")
         } catch { message = error.localizedDescription }
     }
 
@@ -120,7 +120,7 @@ import Foundation
             launchTime[name] = now
         } catch {
             scheduleRetry(name,at:now)
-            throw AppFailure("无法启动包内组件 " + name + "。")
+            throw AppFailure(L("无法启动包内组件 ","Could not start a bundled component: ") + name + L("。","."))
         }
     }
 
@@ -129,6 +129,6 @@ import Foundation
         let n = min(failures[name,default:0]+1,6)
         failures[name] = n
         retryAt[name] = now + min(30,Double(1 << (n-1)))
-        message = "正在等待重启 " + name
+        message = L("正在等待重启 ","Waiting to restart ") + name
     }
 }

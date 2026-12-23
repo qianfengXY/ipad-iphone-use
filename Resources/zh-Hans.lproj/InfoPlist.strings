@@ -1,0 +1,3 @@
+NSBluetoothAlwaysUsageDescription = "使用已配对的蓝牙键盘和指针通道控制你选中的 iPad 或 iPhone。";
+NSMicrophoneUsageDescription = "在你打开「录制设备声音」后，把所连 iPad 或 iPhone 播放的声音录进录屏。不使用 Mac 的麦克风。";
+NSCameraUsageDescription = "读取通过数据线连接、已信任的 iPad 或 iPhone 屏幕，用于截图、文字识别和预览。";

@@ -92,10 +92,10 @@ private final class ConsoleDocument: NSView {
     var choose: ((String?) -> Void)?
     private let column = NSStackView()
     private let rows = NSStackView()
-    private let follow = SidebarRow("跟随当前设备","scope")
-    private let count = NSTextField(labelWithString:"设备")
+    private let follow = SidebarRow(L("跟随当前设备","Follow Active Device"),"scope")
+    private let count = NSTextField(labelWithString:L("设备","Devices"))
     private let macClient = NSTextField(labelWithString:"")
-    private let info = NSTextField(labelWithString:"设备信息")
+    private let info = NSTextField(labelWithString:L("设备信息","Device Info"))
     private let currentClient = NSTextField(labelWithString:"")
     private let currentMode = NSTextField(labelWithString:"")
     private let currentPhase = NSTextField(labelWithString:"")
@@ -104,7 +104,7 @@ private final class ConsoleDocument: NSView {
     private let pair = NSTextField(labelWithString:"")
     private let calibration = NSTextField(labelWithString:"")
     private let dimensions = NSTextField(labelWithString:"")
-    private let empty = NSTextField(labelWithString:"  尚无设备，请先添加")
+    private let empty = NSTextField(labelWithString:L("  尚无设备，请先添加","  No devices yet. Add one first."))
     private var deviceRows: [String:SidebarRow] = [:]
     private var devices: [PreviewDevice] = []
     private var activity: PreviewActivity?
@@ -176,11 +176,11 @@ private final class ConsoleDocument: NSView {
         macClient.font = .systemFont(ofSize:12,weight:.medium)
         macClient.lineBreakMode = .byTruncatingTail
         add(macClient)
-        let addButton = SidebarRow("添加设备…","plus")
+        let addButton = SidebarRow(L("添加设备…","Add Device…"),"plus")
         addButton.invoke = { [weak self] _ in self?.addDevice?() }
         add(addButton)
         section(info)
-        for (title,field) in [("控制客户端",currentClient),("控制方式",currentMode),("操作状态",currentPhase),("最近操作",lastClient),("USB",usb),("蓝牙配对",pair),("标定",calibration),("画面",dimensions)] {
+        for (title,field) in [(L("控制客户端","Client"),currentClient),(L("控制方式","Control"),currentMode),(L("操作状态","Status"),currentPhase),(L("最近操作","Last used by"),lastClient),("USB",usb),(L("蓝牙配对","Bluetooth"),pair),(L("标定","Calibration"),calibration),(L("画面","Screen"),dimensions)] {
             let key = NSTextField(labelWithString:title)
             key.font = .systemFont(ofSize:12)
             key.textColor = .secondaryLabelColor
@@ -242,8 +242,8 @@ private final class ConsoleDocument: NSView {
     }
 
     private func render() {
-        count.stringValue = "设备  ·  \(devices.filter { $0.wired == true }.count)/\(devices.count) 已连接"
-        follow.configure("跟随当前设备","scope",selected:selected == nil,marker:selected == nil ? "checkmark" : nil)
+        count.stringValue = L("设备  ·  \(devices.filter { $0.wired == true }.count)/\(devices.count) 已连接","Devices  ·  \(devices.filter { $0.wired == true }.count)/\(devices.count) connected")
+        follow.configure(L("跟随当前设备","Follow Active Device"),"scope",selected:selected == nil,marker:selected == nil ? "checkmark" : nil)
         let mac = activity?.displayClient(for:"mac")
         macClient.isHidden = mac == nil
         macClient.stringValue = mac.map { "Mac · " + $0.title } ?? ""
@@ -252,28 +252,28 @@ private final class ConsoleDocument: NSView {
         for d in devices {
             let client = activity?.displayClient(for:d.id)
             let live = client?.phase == "running"
-            let idle = activity == nil ? "同步中" : (activity?.paused == true ? "控制已暂停" : "空闲")
+            let idle = activity == nil ? L("同步中","Syncing") : (activity?.paused == true ? L("控制已暂停","Paused") : L("空闲","Idle"))
             let currentClient = client?.phase == "recent" || client?.phase == "checking" ? nil : client
             let state = client?.status ?? idle
             let detail: String
             if let currentClient {
-                let kind = currentClient.phase == "queued" ? "排队客户端" : (currentClient.direct ? "直接操作" : "控制客户端")
+                let kind = currentClient.phase == "queued" ? L("排队客户端","Queued") : (currentClient.direct ? L("直接操作","Direct Control") : L("控制客户端","Client"))
                 detail = kind + "   " + currentClient.displayName
             } else if let recent = recentNames[d.id] {
-                detail = "最近操作   " + recent
+                detail = L("最近操作   ","Last used by   ") + recent
             } else {
-                detail = "控制客户端   —"
+                detail = L("控制客户端   —","Client   —")
             }
             let color: NSColor = live ? .systemTeal : (client?.phase == "queued" ? .systemOrange : .secondaryLabelColor)
             let mark = recording == d.id ? "record.circle.fill" : (shown == d.id ? "eye" : nil)
             let duplicate = devices.filter { $0.name.caseInsensitiveCompare(d.name) == .orderedSame }.count > 1
             let label = d.name + (duplicate ? " · " + String(d.id.suffix(4)) : "")
-            let suffix = d.wired == true ? "" : " · USB 未连接"
+            let suffix = d.wired == true ? "" : L(" · USB 未连接"," · No USB")
             deviceRows[d.id]?.configure(label,d.type == "iphone" ? "iphone" : "ipad",text:detail+suffix,
                                         selected:selected == d.id,tint:color,marker:mark,status:state)
         }
         let device = devices.first { $0.id == shown }
-        info.stringValue = "设备信息" + (device.map { "  ·  " + ($0.type == "iphone" ? "iPhone" : "iPad") } ?? "")
+        info.stringValue = L("设备信息","Device Info") + (device.map { "  ·  " + ($0.type == "iphone" ? "iPhone" : "iPad") } ?? "")
         let client = shown.flatMap { activity?.displayClient(for:$0) }
         let controlling = client?.phase == "running" || client?.phase == "reserved"
         let showName = controlling || client?.phase == "waiting"
@@ -281,14 +281,14 @@ private final class ConsoleDocument: NSView {
         currentClient.toolTip = currentClient.stringValue
         currentClient.textColor = controlling ? .controlAccentColor : .labelColor
         currentMode.stringValue = showName ? (client?.mode ?? "—") : "—"
-        let idle = activity == nil ? "同步中" : (activity?.paused == true ? "控制已暂停" : "空闲")
+        let idle = activity == nil ? L("同步中","Syncing") : (activity?.paused == true ? L("控制已暂停","Paused") : L("空闲","Idle"))
         currentPhase.stringValue = client?.status ?? idle
         if device == nil { currentPhase.stringValue = "—" }
         lastClient.stringValue = showName ? "—" : (shown.flatMap { recentNames[$0] } ?? "—")
         lastClient.toolTip = lastClient.stringValue
-        usb.stringValue = device?.wired.map { $0 ? "已连接" : "未连接" } ?? "—"
-        pair.stringValue = device?.paired.map { $0 ? "已配对" : "未配对" } ?? "未确认"
-        calibration.stringValue = device?.calibrated.map { $0 ? "已标定" : "待确认" } ?? "—"
+        usb.stringValue = device?.wired.map { $0 ? L("已连接","Connected") : L("未连接","Not connected") } ?? "—"
+        pair.stringValue = device?.paired.map { $0 ? L("已配对","Paired") : L("未配对","Not paired") } ?? L("未确认","Unknown")
+        calibration.stringValue = device?.calibrated.map { $0 ? L("已标定","Calibrated") : L("待确认","Needed") } ?? "—"
         dimensions.stringValue = resolution.isEmpty ? "—" : resolution
 
     }

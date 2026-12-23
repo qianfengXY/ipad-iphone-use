@@ -1,0 +1,3 @@
+NSBluetoothAlwaysUsageDescription = "Uses the paired Bluetooth keyboard and pointer to control the iPad or iPhone you choose.";
+NSMicrophoneUsageDescription = "Records the sound playing on the connected iPad or iPhone after you turn on Record Device Audio. The Mac’s microphone is not used.";
+NSCameraUsageDescription = "Reads the screen of a trusted iPad or iPhone connected by cable, for screenshots, text recognition and preview.";

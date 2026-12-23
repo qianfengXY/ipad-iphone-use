@@ -19,7 +19,7 @@ import AVFoundation
         let n = Int(state["seconds"] as? Double ?? 0)
         return String(format:"%02d:%02d",n/60,n%60)
     }
-    var title: String { recording ? "停止录屏  " + elapsed : "录屏" }
+    var title: String { recording ? L("停止录屏  ","Stop Recording  ") + elapsed : L("录屏","Record") }
 
     func monitor(status: NSStatusItem, preview: PreviewWindow?) {
         self.status = status
@@ -57,7 +57,7 @@ import AVFoundation
                 guard token == self.generation, let value else { return }
                 let ended = self.recording && value["recording"] as? Bool == false
                 self.update(value)
-                if ended, let warning = value["warning"] as? String { self.message("录屏已结束",warning) }
+                if ended, let warning = value["warning"] as? String { self.message(L("录屏已结束","Recording ended"),serviceText(warning)) }
             }
         }
     }
@@ -75,16 +75,16 @@ import AVFoundation
         guard let item = status else { return }
         if changed {
             item.length = recording ? NSStatusItem.variableLength : NSStatusItem.squareLength
-            item.button?.image = recording ? NSImage(systemSymbolName:"record.circle.fill",accessibilityDescription:"录屏中") : menuBarImage()
+            item.button?.image = recording ? NSImage(systemSymbolName:"record.circle.fill",accessibilityDescription:L("录屏中","Recording")) : menuBarImage()
             item.button?.imagePosition = recording ? .imageLeading : .imageOnly
             item.button?.contentTintColor = recording ? .systemRed : nil
         }
         item.button?.title = recording ? " " + elapsed : ""
-        item.button?.toolTip = recording ? "设备录屏中 · " + elapsed : "iPad & iPhone Use"
+        item.button?.toolTip = recording ? L("设备录屏中 · ","Recording device · ") + elapsed : "iPad & iPhone Use"
     }
 
     func menu(devices: [[String:Any]]) -> NSMenu {
-        let menu = NSMenu(title:"录屏")
+        let menu = NSMenu(title:L("录屏","Record"))
         menu.autoenablesItems = false
         @discardableResult func add(_ title: String, _ action: Selector? = nil, enabled: Bool = true) -> NSMenuItem {
             let row = menu.addItem(withTitle:title,action:action,keyEquivalent:"")
@@ -95,51 +95,51 @@ import AVFoundation
         if recording {
             let id = state["device"] as? String
             let name = devices.first { $0["id"] as? String == id }?["name"] as? String
-            let format = state["lossless"] as? Bool == true ? "无损 MOV" : "高清 MP4"
-            add((name ?? "设备") + " · " + elapsed + " · " + format + " · 无声")
-            add("停止并保存",#selector(stop))
+            let format = state["lossless"] as? Bool == true ? L("无损 MOV","Lossless MOV") : L("高清 MP4","HD MP4")
+            add((name ?? L("设备","Device")) + " · " + elapsed + " · " + format + L(" · 无声"," · No Sound"))
+            add(L("停止并保存","Stop and Save"),#selector(stop))
         } else {
             let connected = devices.filter { $0["wired"] as? Bool == true }
-            if connected.isEmpty { add("请先连接并解锁设备") }
-            let originals = NSMenu(title:"无损录屏")
+            if connected.isEmpty { add(L("请先连接并解锁设备","Connect and unlock a device first")) }
+            let originals = NSMenu(title:L("无损录屏","Lossless Recording"))
             for d in connected {
                 guard let id = d["id"] as? String else { continue }
-                let name = d["name"] as? String ?? "设备"
+                let name = d["name"] as? String ?? L("设备","Device")
                 let same = connected.filter { $0["name"] as? String == name }.count > 1
                 let label = name + (same ? " · " + id : "")
-                add("开始录屏 · " + label,#selector(start(_:))).representedObject = id
+                add(L("开始录屏 · ","Start Recording · ") + label,#selector(start(_:))).representedObject = id
                 let row = originals.addItem(withTitle:label,action:#selector(startLossless(_:)),keyEquivalent:"")
                 row.target = self
                 row.representedObject = id
             }
             if !originals.items.isEmpty {
-                let row = add("无损录屏 · MOV")
+                let row = add(L("无损录屏 · MOV","Lossless Recording · MOV"))
                 row.submenu = originals
                 row.isEnabled = !busy
-                row.toolTip = "按原始像素录制，仅本次生效。每分钟可能占用数十 GB。"
-                originals.insertItem(withTitle:"每分钟可能占用数十 GB",action:nil,keyEquivalent:"",at:0)
+                row.toolTip = L("按原始像素录制，仅本次生效。每分钟可能占用数十 GB。","Records the original pixels, for this recording only. Can use tens of GB per minute.")
+                originals.insertItem(withTitle:L("每分钟可能占用数十 GB","Can use tens of GB per minute"),action:nil,keyEquivalent:"",at:0)
                 originals.insertItem(.separator(),at:1)
             }
             if let warning = state["warning"] as? String { add(warning) }
         }
         menu.addItem(.separator())
-        let privacy = add("裁掉画面顶部 12%",#selector(crop),enabled:!recording)
+        let privacy = add(L("裁掉画面顶部 12%","Crop Top 12% of Screen"),#selector(crop),enabled:!recording)
         privacy.state = hideTop ? .on : .off
-        privacy.toolTip = "默认录制完整设备屏幕。开启此项会裁掉顶部工具栏，仍可能录到通知。"
-        let sound = add("录制设备声音",#selector(toggleSound),enabled:!recording)
+        privacy.toolTip = L("默认录制完整设备屏幕。开启此项会裁掉顶部工具栏，仍可能录到通知。","The full screen is recorded by default. This crops the top bar, but notifications may still be recorded.")
+        let sound = add(L("录制设备声音","Record Device Audio"),#selector(toggleSound),enabled:!recording)
         let allowed = AVCaptureDevice.authorizationStatus(for:.audio) == .authorized
         sound.state = deviceAudio ? (allowed ? .on : .mixed) : .off
-        if deviceAudio && !allowed { sound.title = "录制设备声音 · 需要重新授权" }
-        sound.toolTip = "把 iPad 或 iPhone 播放的声音一并录进视频。取画面期间设备自己的扬声器不出声，这是系统行为。"
+        if deviceAudio && !allowed { sound.title = L("录制设备声音 · 需要重新授权","Record Device Audio · Permission Needed") }
+        sound.toolTip = L("把 iPad 或 iPhone 播放的声音一并录进视频。取画面期间设备自己的扬声器不出声，这是系统行为。","Includes the sound your iPad or iPhone is playing. macOS silences the device's own speaker while its screen is being captured.")
         if let folder {
             let url = URL(fileURLWithPath:folder)
             let disk = url.pathComponents.dropFirst(2).first
-            let hint = folder.hasPrefix("/Volumes/") ? (disk ?? "外置磁盘") + " / " : ""
-            add("保存到 · " + hint + url.lastPathComponent).toolTip = folder
+            let hint = folder.hasPrefix("/Volumes/") ? (disk ?? L("外置磁盘","External Disk")) + " / " : ""
+            add(L("保存到 · ","Save to · ") + hint + url.lastPathComponent).toolTip = folder
         }
-        add("选择录屏保存位置…",#selector(choose),enabled:!recording)
-        add("打开录屏文件夹",#selector(openFolder),enabled:folder != nil)
-        if !recording, state["file"] != nil { add("在访达中显示上次录屏",#selector(reveal)) }
+        add(L("选择录屏保存位置…","Choose Where to Save…"),#selector(choose),enabled:!recording)
+        add(L("打开录屏文件夹","Open Recordings Folder"),#selector(openFolder),enabled:folder != nil)
+        if !recording, state["file"] != nil { add(L("在访达中显示上次录屏","Show Last Recording in Finder"),#selector(reveal)) }
         return menu
     }
 
@@ -168,7 +168,7 @@ import AVFoundation
                 case .success(let value): self.update(value)
                 case .failure(let error):
                     self.update(self.state)
-                    self.message("录屏操作未完成",error.localizedDescription)
+                    self.message(L("录屏操作未完成","Recording could not be completed"),error.localizedDescription)
                     self.poll()
                 }
             }
@@ -197,16 +197,16 @@ import AVFoundation
             }
         default:
             let alert = NSAlert()
-            alert.messageText = "需要允许读取设备声音"
-            alert.informativeText = "请在「系统设置 › 隐私与安全性 › 麦克风」中允许 iPad & iPhone Use，然后再打开此选项。应用只读取所连设备的声音，不使用 Mac 的麦克风。"
+            alert.messageText = L("需要允许读取设备声音","Allow access to device audio")
+            alert.informativeText = L("请在「系统设置 › 隐私与安全性 › 麦克风」中允许 iPad & iPhone Use，然后再打开此选项。应用只读取所连设备的声音，不使用 Mac 的麦克风。","Allow iPad & iPhone Use in System Settings › Privacy & Security › Microphone, then turn this option on again. The app only reads sound from the connected device. It does not use the Mac's microphone.")
             alert.runModal()
         }
     }
     @objc private func choose() {
         let panel = NSOpenPanel()
-        panel.title = "选择录屏保存位置"
-        panel.prompt = "选为录屏目录"
-        panel.message = "新录屏将保存在此文件夹。录屏时请保持磁盘连接。"
+        panel.title = L("选择录屏保存位置","Choose where to save recordings")
+        panel.prompt = L("选为录屏目录","Choose")
+        panel.message = L("新录屏将保存在此文件夹。录屏时请保持磁盘连接。","New recordings are saved in this folder. Keep the disk connected while recording.")
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
@@ -218,7 +218,7 @@ import AVFoundation
     @objc private func openFolder() {
         guard let folder else { return }
         if !NSWorkspace.shared.open(URL(fileURLWithPath:folder,isDirectory:true)) {
-            message("无法打开录屏文件夹","请检查磁盘是否已连接，或重新选择保存位置。")
+            message(L("无法打开录屏文件夹","Could not open the recordings folder"),L("请检查磁盘是否已连接，或重新选择保存位置。","Check that the disk is connected, or choose another location."))
         }
     }
     @objc private func reveal() {
