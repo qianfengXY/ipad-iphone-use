@@ -243,6 +243,19 @@ final class DeviceService {
             return (name,address)
         }
     }
+    /// When the screen cannot name the wired device, the system pairing can: exactly one paired
+    /// phone (by its Bluetooth class) is the iPhone on the cable. iPads report no class, so they still need the name.
+    private func onlyPairedName(family: String) -> String? {
+        guard family == "iphone", CBManager.authorization == .allowedAlways else { return nil }
+        let paired = IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] ?? []
+        var phones: [String:String] = [:]
+        for device in paired where device.isPaired() && device.deviceClassMajor == UInt32(kBluetoothDeviceClassMajorPhone) {
+            guard let name = device.name, !name.isEmpty, let address = device.addressString,
+                  let canonical = try? DeviceRegistry.bluetoothAddress(address) else { continue }
+            phones[canonical] = name
+        }
+        return phones.count == 1 ? phones.values.first : nil
+    }
     private let inventoryLock = NSLock()
     private var inventoryCache: (readAt: Double, addresses: Set<String>)?
     private func pairedAddressesForDisplay() -> (addresses: Set<String>?, status: String) {
@@ -554,9 +567,17 @@ final class DeviceService {
             let rows = try WiredDevice.connected().filter { device in
                 let name = device.name.lowercased()
                 return (name.hasPrefix("ipad") || name.hasPrefix("iphone")) && normalizedID(device.serial).count >= 12
-            }.map {
-                ["family":$0.name.lowercased().hasPrefix("ipad") ? "ipad":"iphone", "name":$0.name,
-                 "usbID":wiredUSBIdentity($0.serial), "suggestedName":wiredBluetoothName($0) ?? ""]
+            }.map { device -> [String:String] in
+                let family = device.name.lowercased().hasPrefix("ipad") ? "ipad" : "iphone"
+                // The screen names the wired device itself; the pairing only names the one phone paired with this Mac,
+                // which may be another phone than the one on the cable. Say which, so the user checks the latter.
+                let fromScreen = wiredBluetoothName(device)
+                let fromPairing = fromScreen == nil ? onlyPairedName(family:family) : nil
+                var row = ["family":family, "name":device.name, "usbID":wiredUSBIdentity(device.serial),
+                           "suggestedName":fromScreen ?? fromPairing ?? ""]
+                if fromScreen != nil { row["suggestedSource"] = "screen" }
+                else if fromPairing != nil { row["suggestedSource"] = "bluetooth_pairing" }
+                return row
             }
             return ["devices":rows]
         }

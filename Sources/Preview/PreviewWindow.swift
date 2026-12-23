@@ -77,6 +77,7 @@ private final class PreviewBackground: NSView {
     private var addingDevice = false
     var pairingGuide: (() -> Bool)?
     private weak var pairingName: NSTextField?
+    private weak var pairingSource: NSTextField?
     private var progress: NSPanel?
     private let symbol = NSImageView()
     private let statusDot = NSView()
@@ -538,7 +539,20 @@ private final class PreviewBackground: NSView {
     }
 
     @objc private func selectedCandidate(_ sender: NSPopUpButton) {
-        pairingName?.stringValue = sender.selectedItem?.representedObject as? String ?? ""
+        let row = sender.selectedItem?.representedObject as? [String:String] ?? [:]
+        pairingName?.stringValue = row["suggestedName"] ?? ""
+        showSuggestionSource(row["suggestedSource"])
+    }
+
+    /// A name taken from the system pairing was not read from the wired device: the user checks it.
+    static func suggestionNote(_ source: String?) -> String {
+        source == "bluetooth_pairing" ? "此名称来自系统蓝牙配对记录（这台 Mac 唯一配对的手机），不是从设备画面读到的。请核对它是否就是插着线的这部。" : ""
+    }
+
+    private func showSuggestionSource(_ source: String?) {
+        let note = Self.suggestionNote(source)
+        pairingSource?.stringValue = note
+        pairingSource?.isHidden = note.isEmpty
     }
 
     private func finishAdding() {
@@ -598,17 +612,23 @@ private final class PreviewBackground: NSView {
                 let suggestion = row["suggestedName"] ?? ""
                 let label = suggestion.isEmpty ? row["name"] ?? "设备" : suggestion
                 pick.addItem(withTitle:"\(index+1). " + label)
-                pick.lastItem?.representedObject = suggestion
+                pick.lastItem?.representedObject = row
             }
             let name = NSTextField(string:rows[0]["suggestedName"] ?? "")
             self.pairingName = name
+            let source = NSTextField(wrappingLabelWithString:"")
+            source.font = .systemFont(ofSize:NSFont.smallSystemFontSize)
+            source.textColor = .secondaryLabelColor
+            source.preferredMaxLayoutWidth = 310
+            self.pairingSource = source
+            self.showSuggestionSource(rows[0]["suggestedSource"])
             pick.target = self
             pick.action = #selector(self.selectedCandidate(_:))
             name.placeholderString = "设备名称"
-            let controls = NSStackView(views:rows.count > 1 ? [pick,name] : [name])
+            let controls = NSStackView(views:rows.count > 1 ? [pick,name,source] : [name,source])
             controls.orientation = .vertical
             controls.alignment = .leading
-            controls.frame.size = NSSize(width:320,height:62)
+            controls.frame.size = NSSize(width:320,height:source.isHidden ? 62 : 104)
             name.widthAnchor.constraint(equalToConstant:310).isActive = true
             choice.accessoryView = controls
             choice.addButton(withTitle:"登记并标定")
