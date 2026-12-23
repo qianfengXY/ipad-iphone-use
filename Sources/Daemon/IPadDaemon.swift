@@ -176,6 +176,20 @@ final class IPadDaemon {
         throw ServiceError("text_timeout", "等待「\(raw)」超时。当前画面文字摘要为「\(summary)」。")
     }
 
+    private static func isTopHit(_ word: ScreenWord) -> Bool {
+        ["最佳搜索结果","最佳匹配","最佳搜尋結果","最佳配對","tophit","tophits"].contains(
+            normalizedScreenText(word.text).replacingOccurrences(of: " ", with: ""))
+    }
+    private static func isSiriSuggestions(_ word: ScreenWord) -> Bool {
+        ["siri建议","siri建議","sirisuggestions"].contains(
+            normalizedScreenText(word.text).replacingOccurrences(of: " ", with: ""))
+    }
+    /// iPhone Spotlight starts with one of these headings at the very top. Safari's start page and
+    /// Home Screen widgets show the same words further down.
+    static func phoneSpotlight(_ rows: [ScreenWord], height: Int) -> Bool {
+        rows.contains { $0.centerY * 100 < height * 14 && (isTopHit($0) || isSiriSuggestions($0)) }
+    }
+
     private func openApplication(_ name: String) throws -> Object {
         let aliases = ["备忘录": "Notes", "设置": "Settings", "文件": "Files", "照片": "Photos",
                        "日历": "Calendar", "时钟": "Clock", "提醒事项": "Reminders", "浏览器": "Safari"]
@@ -198,12 +212,10 @@ final class IPadDaemon {
             return frame.rows
         }
         func heading(_ word: ScreenWord) -> Bool {
-            let t = normalizedScreenText(word.text).replacingOccurrences(of: " ", with: "")
-            return ["最佳搜索结果","最佳匹配","最佳搜尋結果","最佳配對","tophit","tophits"].contains(t)
+            Self.isTopHit(word)
         }
         func spotlight(_ rows: [ScreenWord]) -> Bool {
-            rows.contains { heading($0) || ["siri建议","siri建議","sirisuggestions"].contains(
-                normalizedScreenText($0.text).replacingOccurrences(of: " ", with: "")) }
+            rows.contains { heading($0) || Self.isSiriSuggestions($0) }
         }
         @discardableResult func settleSearch() -> Object { screen.waitUntilStable(minMs: 150, maxMs: 800) }
         func emptyField(_ row: ScreenWord) -> Bool {
@@ -404,7 +416,8 @@ final class IPadDaemon {
                     }
                     // On iPad a single consumer Home can dismiss the cards back
                     // into the app. Use Cmd-H and the existing stable-frame check.
-                    _ = try step("home",args:[:])
+                    // A person sees the result, so skip the waits that screenshots need.
+                    _ = try step("home",args:["settle":false])
                     if host == .iphone, let reference {
                         let settled = screen.waitUntilStable(minMs:320,maxMs:750)
                         if settled["stable"] as? Bool == true, let after = screen.currentFingerprint,
@@ -634,7 +647,17 @@ final class IPadDaemon {
             }
             if policy.skipped { return ["performed":"home"] }
             // The old app stays still for a moment before it closes, so the usual short wait ends too soon.
-            let settled = args["settle"] == nil ? screen.waitUntilStable(minMs:350,maxMs:1200) : policy.wait(on:screen)
+            var settled = args["settle"] == nil ? screen.waitUntilStable(minMs:350,maxMs:1200) : policy.wait(on:screen)
+            if host == .iphone {
+                // Home from an app just opened by search goes back to Spotlight, which ignores Cmd-H.
+                // Home is already sent, so a failed reading must not turn it into an error.
+                if let view = try? observedWords(nil, fast:false), Self.phoneSpotlight(view.rows, height:view.size[1]) {
+                    let search = screen.currentFingerprint
+                    try backend.perform(.key,arguments:["key":"cmd+space"])
+                    if let search { _ = pictureChanged(from:search, within:0.9) }
+                    settled = args["settle"] == nil ? screen.waitUntilStable(minMs:350,maxMs:1200) : policy.wait(on:screen)
+                }
+            }
             return ["performed":"home"].merging(settled) { _, new in new }
         case "open_app":
             guard let name = args["name"] as? String, !name.isEmpty else { throw invalid("name") }

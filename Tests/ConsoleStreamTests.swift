@@ -185,6 +185,11 @@ extension PreviewFeed: @unchecked Sendable {}
         } catch let error as ServiceError { precondition(error.code == "input_interrupted") }
         precondition(link.actions == [.home,.home] && link.reports.count == 2)
         print("OK: direct iPad Home sends Cmd-H once, no consumer Home or retry on interruption")
+        func word(_ text: String, _ y: Int) -> ScreenWord { ScreenWord(["text":text,"x":50,"y":y,"width":200,"height":40])! }
+        precondition(IPadDaemon.phoneSpotlight([word("Top Hit",232)],height:2622))
+        precondition(IPadDaemon.phoneSpotlight([word("Siri 建议",232)],height:2622))
+        precondition(!IPadDaemon.phoneSpotlight([word("Siri Suggestions",900),word("Settings",232)],height:2622))
+        print("OK: iPhone Home tells Spotlight from Safari suggestions and widgets")
     }
 
     static func testPhoneDrag() throws {
