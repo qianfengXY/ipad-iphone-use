@@ -58,7 +58,7 @@ private final class PreviewBackground: NSView {
     private var recordingDevice: String?
     private var recorderReady = false
     private var recordingPending = false
-    let modes = NSSegmentedControl(labels: [L("仅操作时","On Activity"), L("持续实时","Always Live")], trackingMode: .selectOne, target: nil, action: nil)
+    let modes = NSSegmentedControl(labels: [L("仅操作时","Auto"), L("持续实时","Live")], trackingMode: .selectOne, target: nil, action: nil)
     let pin = NSButton(title: L("置顶","Pin"), target: nil, action: nil)
     let directButton = NSButton(title: L("直接操作","Direct Control"), target: nil, action: nil)
     private let backButton = NSButton(title:L("返回","Back"),target:nil,action:nil)
@@ -98,6 +98,7 @@ private final class PreviewBackground: NSView {
         modes.selectedSegment = 0
         modes.target = self
         modes.action = #selector(modeChanged)
+        modes.toolTip = L("仅操作时：操作结束后自动暂停。持续实时：一直显示画面。","Auto: pauses when activity stops. Live: always shows the screen.")
         modes.setAccessibilityLabel(L("预览模式","Preview mode"))
         pin.setButtonType(.toggle)
         pin.bezelStyle = .rounded
