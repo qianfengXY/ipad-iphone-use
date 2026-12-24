@@ -2,6 +2,8 @@
 
 [English](README.md) · **简体中文**
 
+https://github.com/user-attachments/assets/99855ebb-68da-4279-8422-30d2bf1a9a5f
+
 让 Codex、Claude 等 AI 客户端通过 Mac 查看和操作 iPad、iPhone，你也可以在 Mac 上直接上手操作。移动设备无需安装 App，也无需开启开发者模式。
 
 **[下载 Mac 安装包](https://github.com/qianfengXY/ipad-iphone-use/releases/download/v0.1.0-beta.6/iPad-iPhone-Use-arm64.dmg)** · [版本说明](https://github.com/qianfengXY/ipad-iphone-use/releases/tag/v0.1.0-beta.6)

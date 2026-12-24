@@ -2,6 +2,8 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
+https://github.com/user-attachments/assets/99855ebb-68da-4279-8422-30d2bf1a9a5f
+
 Let Codex, Claude and other AI clients see and operate your iPad and iPhone from a Mac. You can also control them yourself, right from the Mac. Nothing to install on the device, and no Developer Mode needed.
 
 **[Download for Mac](https://github.com/qianfengXY/ipad-iphone-use/releases/download/v0.1.0-beta.6/iPad-iPhone-Use-arm64.dmg)** · [Release notes](https://github.com/qianfengXY/ipad-iphone-use/releases/tag/v0.1.0-beta.6)
